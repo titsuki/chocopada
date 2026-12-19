@@ -3,38 +3,6 @@ import CoreML
 import PencilKit
 import UIKit
 
-enum Files {
-    static func resource(_ name: String, _ ext: String) throws -> URL {
-        #if SWIFT_PACKAGE
-        let bundle = Bundle.module
-        #else
-        let bundle = Bundle.main
-        #endif
-        guard let url = bundle.url(forResource: name, withExtension: ext)
-            ?? bundle.url(forResource: name, withExtension: ext, subdirectory: "Resources")
-        else { throw AppProblem("同梱ファイルが見つかりません。\(name).\(ext)") }
-        return url
-    }
-    static func json<T: Decodable>(_ name: String) throws -> T {
-        try JSONDecoder().decode(T.self, from: Data(contentsOf: resource(name,"json")))
-    }
-}
-
-struct AppProblem: LocalizedError {
-    let reason: String
-    init(_ message: String) { reason = message }
-    var errorDescription: String? { reason }
-}
-
-extension String {
-    var syllables: [Character] {
-        precomposedStringWithCanonicalMapping.filter {
-            guard let code = $0.unicodeScalars.first?.value else { return false }
-            return (0xAC00...0xD7A3).contains(code)
-        }.map { $0 }
-    }
-}
-
 // PencilKit draws on a transparent surface. Ignore the colour and use ink coverage.
 struct InkBitmap: Sendable {
     let alpha: [UInt8]

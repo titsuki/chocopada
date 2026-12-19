@@ -1,0 +1,122 @@
+// Run from the repository root. No Apple UI frameworks are required.
+import Foundation
+
+func rejects(_ operation: () throws -> Void) {
+    do { try operation(); fatalError("Expected an error") } catch {}
+}
+
+let resources = URL(fileURLWithPath: "HangulBiyori.swiftpm/Resources")
+let files = try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
+let library = try files.filter { $0.lastPathComponent.hasSuffix(".pack.json") }
+    .sorted { $0.path < $1.path }.map(Workbook.read)
+let catalog = Catalog(bundled: library, progress: Progress.initial(library))
+let clip = Question(id: "coffee", answer: "커피 한 잔 주세요.", prompt: "コーヒーを一杯ください。",
+                    original: "커피 1잔 주세요.", start: 0.5, end: 2.8)
+let audioLesson = Lesson(id: "order", title: "注文", audioURL: "https://example.com/cafe.mp3", items: [clip])
+let audioPack = Workbook(schema: 1, id: "cafe", version: 1, title: "カフェ", lessons: [audioLesson])
+try audioPack.validate()
+assert(clip.matches(clip.answer))
+assert(clip.matches(String(clip.answer.syllables)))
+assert(clip.matches("커피 1잔 주세요"))
+assert(!clip.matches("wrong"))
+var reversedClip = clip
+reversedClip.end = clip.start
+let invalidLesson = Lesson(id: "a", title: "A", audioURL: audioLesson.audioURL, items: [reversedClip])
+rejects { try Workbook(schema: 1, id: "x", version: 1, title: "test", lessons: [invalidLesson]).validate() }
+assert(catalog.nextLesson(after: "d/daily/1") == "d/daily/2")
+assert(catalog.nextLesson(after: "d/daily/12") == nil)
+assert((1...6).map { catalog.examPool($0).count } == [20,20,50,50,40,40])
+print("OK: audio clips, scoring, exam pools")
+
+let legacy = Data("""
+{"version":1,"current":"d22","sessions":{
+ "d22":{"items":[[22,0]],"pos":0,"results":[],"letter":1,"hint":false,"shown":false,
+        "ended":false,"draft":"한","active":1},
+ "d0":{"items":[[0,0],[0,1],[0,2],[0,3],[0,4],[0,5],[0,6],[0,7],[0,8],[0,9]],
+       "pos":1,"results":[true],"letter":0,"hint":false,"shown":false,"ended":false,"draft":"","active":0}},
+ "history":{"2026-01-01":{"count":7,"correct":3}},"best":{"d0":8,"d12":9,"d22":1,"t1":9},
+ "review":["0:1","12:2","22:0"],"custom":[{"title":"test","items":[["한국어","韓国語"]]}],
+ "delay":820,"pen":false,"auto":true,"sound":true,"keyboard":true}
+""".utf8)
+let encoder = JSONEncoder()
+var p = try Progress.decode(legacy, library: library.reversed())
+assert(p.version == 2 && p.current == "d/user-v1-0/1" && p.sessions[p.current]?.draft == "한")
+assert(p.sessions["d/daily/1"]?.score == 1 && p.best["d/themes/1"] == 9)
+assert(p.review == ["d/daily/1/2","d/themes/1/3","d/user-v1-0/1/1"])
+let before = p
+let reviewRefs = p.review.compactMap { QuestionRef($0) }
+p.sessions["r"] = Round(items: reviewRefs)
+p.current = "r"
+p.remove("themes", bundled: library)
+assert(p.sessions["r"] == nil && p.review == ["d/daily/1/2","d/user-v1-0/1/1"])
+assert(p.best["d/themes/1"] == nil && p.total == 7 && p.sessions[p.current] != nil)
+p.restore("themes", bundled: library)
+assert(Catalog(bundled: library, progress: p).lessons["d/themes/1"] != nil)
+print("OK: v1 migration, custom progress, mixed review cleanup, restore")
+
+func sample(_ version: Int, _ answer: String = "하나", _ id: String = "test") -> Workbook {
+    let item = Question(id: id, answer: answer, prompt: "例")
+    return Workbook(schema: 1, id: "extra", version: version, title: "第\(version)版",
+                    lessons: [Lesson(id: "a", title: "A", items: [item])])
+}
+let key = "d/extra/a"
+try p.install(sample(1), bundled: library)
+p.sessions[key] = Round(items: [QuestionRef(key,"test")], letter: 1, draft: "하")
+p.current = key
+p.review.append(key+"/test")
+p.best[key] = 1
+try p.install(sample(2), bundled: library)
+assert(p.sessions[key]?.draft == "하" && p.best[key] == 1)
+rejects { try p.install(sample(2), bundled: library) }
+rejects { try p.install(sample(1), bundled: library) }
+rejects { try p.install(sample(3, "123"), bundled: library) }
+rejects { try p.install(sample(3, "한", "bad/id"), bundled: library) }
+let duplicate = sample(3).lessons
+rejects { try Workbook(schema: 1, id: "x", version: 1, title: "test", lessons: duplicate+duplicate).validate() }
+var badClip = audioLesson
+badClip.audioURL = "file:///untrusted"
+rejects { try Workbook(schema: 1, id: "x", version: 1, title: "test", lessons: [badClip]).validate() }
+assert(p.sessions[key]?.draft == "하")
+p = try Progress.decode(encoder.encode(p), library: library.reversed())
+assert(p.current == key && p.installed?.last?.version == 2)
+try p.install(sample(3, "이"), bundled: library)
+assert(p.sessions[key]?.letter == 0 && p.best[key] == nil)
+try p.install(sample(4, "이", "new"), bundled: library)
+assert(!p.review.contains(key+"/test"))
+p.remove("extra", bundled: library)
+assert(p.sessions[key] == nil && p.sessions[p.current] != nil && p.total == before.total)
+assert(p.sessions["d/user-v1-0/1"]?.draft == "한" && p.best["d/daily/1"] == 8)
+print("OK: install, update, invalid input, backup, deletion")
+
+var blank = Progress.initial(library)
+for pack in library { blank.remove(pack.id, bundled: library) }
+blank = try Progress.decode(encoder.encode(blank), library: library)
+assert(blank.current.isEmpty && blank.sessions.isEmpty)
+blank.restore("daily", bundled: library)
+assert(blank.current == "d/daily/1")
+let migrated = try Progress.decode(encoder.encode(blank), library: library.filter { $0.id != "daily" })
+assert(migrated.current.isEmpty)
+var broken = before
+broken.sessions[broken.current]?.pos = 100
+rejects { _ = try Progress.decode(encoder.encode(broken), library: library) }
+broken = before
+broken.review.append("d/missing/1/1")
+rejects { _ = try Progress.decode(encoder.encode(broken), library: library) }
+print("OK: empty library, changed bundled files, invalid backups")
+
+var user = Progress.initial([])
+let created = try user.create(PersonalLesson(title: "テスト", items: [["하나","一"]]), bundled: [])
+let personal = user.installed!.first!
+assert(user.current == created && user.authored?.contains(personal.id) == true)
+let export = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pack.json")
+defer { try? FileManager.default.removeItem(at: export) }
+try encoder.encode(personal).write(to: export)
+let copy = try Workbook.read(export)
+assert(copy.id == personal.id && copy.lessons[0].items[0].answer == "하나")
+try user.install(Workbook(schema: 1, id: copy.id, version: 2, title: "修正", lessons: copy.lessons), bundled: [])
+assert(user.current == created && user.installed?.count == 1)
+user.remove(copy.id, bundled: [])
+assert(user.current.isEmpty && user.authored?.isEmpty == true)
+try Data("{}".utf8).write(to: export)
+rejects { _ = try Workbook.read(export) }
+print("OK: editor, workbook file round trip, removal, malformed JSON")

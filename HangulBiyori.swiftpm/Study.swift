@@ -9,7 +9,11 @@ enum Panel: String, Identifiable {
 }
 
 @MainActor final class Study: ObservableObject {
-    let books: [Book]
+    let books: [Workbook]
+    private(set) var catalog: Catalog
+    private let recording = Recording()
+    private var playback: Task<Void,Never>?
+    @Published var audioStatus = ""
     let reader = Recognizer()
     let speaker = AVSpeechSynthesizer()
     @Published var state: Progress
@@ -38,28 +42,25 @@ enum Panel: String, Identifiable {
     var timer: Task<Void,Never>?
     private var saveTask: Task<Void,Never>?
     private var hasStarted = false
-    var decks: [Book] { books + state.custom }
+    var hasLesson: Bool { !state.current.isEmpty }
     var exam: Bool { state.current.hasPrefix("t") }
     var round: Round {
         get { state.sessions[state.current]! }
         set { let key = state.current; state.sessions[key] = newValue }
     }
-    var question: [String] { decks[round.ref[0]].items[round.ref[1]] }
-    var answer: [Character] { question[0].syllables }
+    var lesson: Lesson { catalog.lessons[round.ref.lesson]! }
+    var question: Question { catalog.questions[round.ref]! }
+    var answer: [Character] { question.answer.syllables }
     var title: String {
         if exam { return "\(state.current.dropFirst())級テスト" }
         if state.current == "r" { return "復習" }
-        return decks[round.ref[0]].title
+        return hasLesson ? lesson.title : "問題集"
     }
     init() {
-        let library: [Book]
-        do {
-            library = try Files.json("Books")
-        } catch { preconditionFailure("Books.json: \(error)") }
-        self.books = library
-        var initial = Progress()
-        initial.sessions["d0"] = Round(items: library[0].items.indices.map { [0,$0] })
-        var warning: String?
+        let (library, warnings) = Files.workbooks()
+        books = library
+        var initial = Progress.initial(library)
+        var warning = warnings.isEmpty ? nil : warnings.joined(separator: "\n")
         if FileManager.default.fileExists(atPath: LocalStore.file.path) {
             do { initial = try Progress.decode(Data(contentsOf: LocalStore.file), library: library) }
             catch {
@@ -67,6 +68,7 @@ enum Panel: String, Identifiable {
                 warning = "保存ファイルを開けませんでした。設定からバックアップを読み込めます。"
             }
         }
+        catalog = Catalog(bundled: library, progress: initial)
         state = initial
         error = warning
         restorePads()
@@ -78,7 +80,7 @@ enum Panel: String, Identifiable {
         catch { self.error = "認識モデルを開けません。\(error.localizedDescription)"; state.keyboard = true }
         loading = false
         if cloudEnabled { await sync() }
-        if state.auto && !round.shown && panel == nil && !speaker.isSpeaking { listen() }
+        if hasLesson && state.auto && !round.shown && panel == nil && !speaker.isSpeaking && playback == nil { listen() }
     }
     func persist() {
         saveTask?.cancel()
@@ -100,7 +102,15 @@ enum Panel: String, Identifiable {
         }
         scheduleSync()
     }
+    private func stopAudio() {
+        playback?.cancel()
+        playback = nil
+        recording.stop()
+        speaker.stopSpeaking(at: .immediate)
+        audioStatus = ""
+    }
     func stop() {
+        stopAudio()
         timer?.cancel()
         token = UUID()
         checking = false
@@ -108,6 +118,7 @@ enum Panel: String, Identifiable {
     }
     func restorePads() {
         stop()
+        guard hasLesson else { return }
         for i in 0...1 {
             let bytes = round.drawings?[i] ?? Data()
             ink[i] = bytes.isEmpty ? PKDrawing() : ((try? PKDrawing(data: bytes)) ?? PKDrawing())
@@ -122,23 +133,21 @@ enum Panel: String, Identifiable {
     }
     func open(_ destination: Panel) {
         stop()
-        speaker.stopSpeaking(at: .immediate)
         persist()
         panel = destination
     }
     func select(_ key: String, restart: Bool = false) {
         stop()
         if state.sessions[key] == nil || state.sessions[key]?.ended == true || restart {
-            var pairs: [[Int]] = []
+            let pairs: [QuestionRef]
             if key == "r" {
-                pairs = Progress.references(state.review)
+                pairs = state.review.compactMap { QuestionRef($0) }
             } else if key.hasPrefix("t"), let grade = Int(key.dropFirst()) {
-                for (index,book) in books.enumerated() where book.level == grade {
-                    pairs += book.items.indices.map { [index,$0] }
-                }
-                pairs = Array(pairs.shuffled().prefix(10))
-            } else if let index = Int(key.dropFirst()), decks.indices.contains(index) {
-                pairs = decks[index].items.indices.map { [index,$0] }
+                let pool = catalog.examPool(grade)
+                guard pool.count >= 10 else { return }
+                pairs = Array(pool.shuffled().prefix(10))
+            } else {
+                pairs = catalog.references(key)
             }
             guard !pairs.isEmpty else { return }
             state.sessions[key] = Round(items: pairs)
@@ -150,10 +159,28 @@ enum Panel: String, Identifiable {
         if state.auto { listen() }
     }
     func listen(slow: Bool = false) {
-        speaker.stopSpeaking(at: .immediate)
-        let line = AVSpeechUtterance(string: question[0])
-        guard let voice = AVSpeechSynthesisVoice(language: "ko-KR") else {
-            error = "iPadの設定から韓国語の読み上げ音声を追加してください。"
+        stopAudio()
+        guard hasLesson else { return }
+        guard let raw = lesson.audioURL, let url = URL(string: raw),
+              let start = question.start, let end = question.end else { speak(slow); return }
+        audioStatus = "音声を準備中…"
+        playback = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await recording.play(url, start: start, end: end, slow: slow)
+                if !Task.isCancelled { audioStatus = "" }
+            } catch {
+                guard !Task.isCancelled else { return }
+                audioStatus = "音声を取得できないため読み上げます"
+                speak(slow)
+            }
+        }
+    }
+    private func speak(_ slow: Bool) {
+        let japanese = lesson.japaneseAudio == true
+        let line = AVSpeechUtterance(string: japanese ? question.prompt : question.answer)
+        guard let voice = AVSpeechSynthesisVoice(language: japanese ? "ja-JP" : "ko-KR") else {
+            error = "iPadの設定から読み上げ音声を追加してください。"
             return
         }
         line.voice = voice
@@ -161,6 +188,7 @@ enum Panel: String, Identifiable {
         speaker.speak(line)
     }
     func startStroke(_ i: Int) {
+        guard hasLesson else { return }
         timer?.cancel()
         let old = round.active
         writing = i
@@ -170,7 +198,7 @@ enum Panel: String, Identifiable {
         round.active = i
     }
     func stroke(_ drawing: PKDrawing, at i: Int, width: CGFloat) {
-        guard !round.shown, !state.keyboard, width > 1 else { return }
+        guard hasLesson, !round.shown, !state.keyboard, width > 1 else { return }
         ink[i] = drawing
         widths[i] = width
         keepInk()
@@ -183,7 +211,7 @@ enum Panel: String, Identifiable {
     }
     private func schedule(_ i: Int) {
         timer?.cancel()
-        guard !exam, !round.shown, state.delay > 0, panel == nil, !state.keyboard, !ink[i].strokes.isEmpty else { return }
+        guard hasLesson, !exam, !round.shown, state.delay > 0, panel == nil, !state.keyboard, !ink[i].strokes.isEmpty else { return }
         let delay = UInt64(state.delay)*1_000_000
         timer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
@@ -212,12 +240,12 @@ enum Panel: String, Identifiable {
         changed()
     }
     func grade(_ i: Int, automatic: Bool = false) {
-        guard !checking, !round.shown, !loading, panel == nil, writing != i || state.keyboard else { return }
+        guard hasLesson, !checking, !round.shown, !loading, panel == nil, writing != i || state.keyboard else { return }
         timer?.cancel()
         if state.keyboard {
-            let clean = round.draft.precomposedStringWithCanonicalMapping.filter { !$0.isWhitespace && !"。！？.,?!".contains($0) }
+            let clean = Question.clean(round.draft)
             guard !clean.isEmpty else { note = "答えを入力してください。"; return }
-            if clean == String(answer) { finish(true) }
+            if question.matches(round.draft) { finish(true) }
             else if exam { finish(false) }
             else { note = "つづりを確認してください。" }
             return
@@ -268,7 +296,7 @@ enum Panel: String, Identifiable {
         guard !round.shown else { return }
         stop()
         let good = ok && !round.hint
-        let id = round.key
+        let id = round.ref.key
         let length = answer.count
         if ok { round.letter = length }
         round.results.append(good)
@@ -304,14 +332,25 @@ enum Panel: String, Identifiable {
             if state.auto { listen() }
         }
     }
+    func addCustom(_ book: PersonalLesson) throws {
+        var next = state
+        let key = try next.create(book, bundled: books)
+        try replace(with: next, imported: true)
+        select(key)
+    }
     func replace(with progress: Progress, imported: Bool) throws {
         try LocalStore.keepPrevious()
         var p = progress
         if imported { p.revision = UUID(); p.modified = Date() }
-        try LocalStore.store(JSONEncoder().encode(p))
+        let bytes = try JSONEncoder().encode(p)
+        try LocalStore.store(bytes)
+        recording.clear()
+        catalog = Catalog(bundled: books, progress: p)
         state = p
+        if !hasLesson && panel == .summary { panel = .library }
         restorePads()
-        persist()
+        saveTask?.cancel()
+        saved = true
         if imported { scheduleSync() }
     }
 }

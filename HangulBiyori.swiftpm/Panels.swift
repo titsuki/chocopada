@@ -26,7 +26,7 @@ import UniformTypeIdentifiers
                 case .test: exams
                 case .calendar: Stamps(study:study)
                 case .settings: Preferences(study:study)
-                case .summary: summary
+                case .summary: if study.hasLesson { summary }
                 }
             }
             .navigationTitle(heading)
@@ -42,41 +42,65 @@ import UniformTypeIdentifiers
     private var library: some View {
         VStack {
             Picker("種類",selection:$category) {
-                Text("日常").tag(0)
-                Text("テーマ別").tag(1)
-                Text("復習 \(study.state.review.count)").tag(2)
-                Text("自作").tag(3)
+                Text("教材").tag(0)
+                Text("復習 \(study.state.review.count)").tag(1)
+                Text("自作").tag(2)
+                Text("管理").tag(3)
             }.pickerStyle(.segmented).padding(.horizontal)
-            List {
-                if category == 2 {
+            switch category {
+            case 0:
+                List {
+                    ForEach(study.catalog.packs) { pack in
+                        NavigationLink {
+                            List {
+                                if pack.lessons.contains(where: { $0.audioURL != nil }) {
+                                    Text("各問の音声をネットから取得します。再生できない場合は端末で読み上げます。").font(.footnote)
+                                }
+                                ForEach(pack.lessons) { book in
+                                    lesson(pack.key(for: book), book)
+                                }
+                            }.navigationTitle(pack.title)
+                        } label: {
+                            VStack(alignment:.leading, spacing:5) {
+                                Text(pack.title).font(.headline).foregroundStyle(Color.navy)
+                                Text("\(pack.lessons.count)レッスン・\(pack.count)問")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical,6)
+                        }
+                    }
+                    Button { category = 3 } label: {
+                        Label("問題集を追加・更新・削除", systemImage:"books.vertical")
+                    }
+                }
+            case 1:
+                List {
                     if study.state.review.isEmpty {
                         Text("間違えた問題やヒントを使った問題がここに入ります。")
                     } else {
                         Button("まとめて復習する") { study.select("r",restart:true) }
                         ForEach(study.state.review,id:\.self) { key in
-                            phrase(Progress.references([key])[0])
+                            if let ref = QuestionRef(key) { phrase(ref) }
                         }
                     }
-                } else {
-                    if category == 1 {
-                        Text("本の目次に沿ったオリジナル練習問題です。").font(.footnote)
-                    }
-                    ForEach(study.decks.indices,id:\.self) { i in
-                        let type = i < 12 ? 0 : (i < study.books.count ? 1 : 3)
-                        if type == category { lesson(i) }
-                    }
-                    if category == 3 { editor }
                 }
-            }.scrollDismissesKeyboard(.interactively)
+            case 2:
+                List {
+                    ForEach(study.catalog.packs.filter { study.state.authored?.contains($0.id) == true }) { pack in
+                        ForEach(pack.lessons) { book in
+                            lesson(pack.key(for: book), book)
+                        }
+                    }
+                    editor
+                }.scrollDismissesKeyboard(.interactively)
+            default: WorkbookManager(study: study)
+            }
         }
     }
 
-    private func lesson(_ i: Int) -> some View {
-        let book = study.decks[i]
-        let key = "d\(i)"
+    private func lesson(_ key: String, _ book: Lesson) -> some View {
         let session = study.state.sessions[key]
         let prefix = book.page.map { "p.\($0)　" } ?? ""
-        let info = prefix + (book.topic ?? book.level.map { "\($0)級" } ?? "自作")
+        let info = prefix + (book.topic ?? book.level.map { "\($0)級" } ?? "練習")
         let best = study.state.best[key].map { "　最高 \($0)問正解" } ?? ""
         return Button { study.select(key) } label: {
             HStack {
@@ -108,13 +132,12 @@ import UniformTypeIdentifiers
                         $0.trimmingCharacters(in:.whitespacesAndNewlines)
                     }
                 }
-                let b = Book(title:title.trimmingCharacters(in:.whitespacesAndNewlines),items:items)
-                guard Progress.valid(b) else {
+                let b = PersonalLesson(title:title.trimmingCharacters(in:.whitespacesAndNewlines),items:items)
+                guard b.isValid else {
                     warning = "レッスン名と書式を確認してください。韓国語はハングルで、1回に200問までです。"
                     return
                 }
-                study.state.custom.append(b)
-                study.select("d\(study.decks.count-1)")
+                do { try study.addCustom(b) } catch { warning = error.localizedDescription }
             }
         }
     }
@@ -126,6 +149,7 @@ import UniformTypeIdentifiers
                 let key = "t\(grade)"
                 let label = ["入門","基礎","日常会話","応用","中上級","上級"][grade-1]
                 let best = study.state.best[key]
+                let available = study.catalog.examPool(grade).count >= 10
                 Button { study.select(key) } label: {
                     HStack {
                         Image(systemName:(best ?? 0) >= 8 ? "medal.fill" : "medal")
@@ -136,18 +160,19 @@ import UniformTypeIdentifiers
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(study.state.sessions[key]?.ended == false ? "続きから" : "挑戦する")
+                        Text(available ? (study.state.sessions[key]?.ended == false ? "続きから" : "挑戦する") : "問題不足")
                     }.padding(.vertical,6)
-                }
+                }.disabled(!available)
             }
         }
     }
 
-    private func phrase(_ ref: [Int]) -> some View {
-        let item = study.decks[ref[0]].items[ref[1]]
-        return VStack(alignment:.leading,spacing:5) {
-            Text(item[0]).bold()
-            Text(item[1]).font(.subheadline).foregroundStyle(.secondary)
+    @ViewBuilder private func phrase(_ ref: QuestionRef) -> some View {
+        if let item = study.catalog.questions[ref] {
+            VStack(alignment:.leading,spacing:5) {
+                Text(item.original ?? item.answer).bold()
+                Text(item.prompt).font(.subheadline).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -160,8 +185,8 @@ import UniformTypeIdentifiers
                     Text("\(r.score) / \(r.items.count) 問正解").font(.title.bold())
                     Text(study.exam ? (r.score >= 8 ? "合格！" : "あと\(8-r.score)問で合格") : "おつかれさまでした！")
                 }.frame(maxWidth:.infinity).padding()
-                if study.state.current.hasPrefix("d"), r.ref[0]+1 < study.decks.count {
-                    Button("次のレッスン") { study.select("d\(r.ref[0]+1)") }
+                if let next = study.catalog.nextLesson(after: study.state.current) {
+                    Button("次のレッスン") { study.select(next) }
                 }
                 if !study.state.review.isEmpty {
                     Button("復習リストに挑戦") { study.select("r",restart:true) }
@@ -315,7 +340,7 @@ import UniformTypeIdentifiers
             }
             Button("キャンセル",role:.cancel) {}
         } message: {
-            Text("現在の\(study.state.total)問分の記録を、選んだ\(pending?.total ?? 0)問分に入れ替えます。同期中の場合はiCloudにも反映されます。")
+            Text("現在の\(study.state.total)問分の記録を、選んだ\(pending?.total ?? 0)問分に入れ替えます。追加した問題集と設定も入れ替わります。同期中の場合はiCloudにも反映されます。")
         }
     }
     private func read(_ url: URL) {
@@ -343,7 +368,7 @@ import UniformTypeIdentifiers
                     Button("今すぐ同期") { Task { await study.sync() } }.disabled(study.syncing)
                 }
             }
-            Text("オンにすると、このiPadで利用中のiCloudへ学習記録、自作問題、設定、書きかけの筆跡を保存します。")
+            Text("オンにすると、このiPadで利用中のiCloudへ学習記録、追加した問題集、自作問題、設定、書きかけの筆跡を保存します。")
                 .font(.footnote).foregroundStyle(.secondary)
             #else
             Label("このiPadに自動保存",systemImage:"ipad")

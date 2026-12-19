@@ -1,0 +1,213 @@
+import Foundation
+
+struct AppProblem: LocalizedError {
+    let reason: String
+    init(_ message: String) { reason = message }
+    var errorDescription: String? { reason }
+}
+
+extension String {
+    var syllables: [Character] {
+        precomposedStringWithCanonicalMapping.filter {
+            guard let code = $0.unicodeScalars.first?.value else { return false }
+            return (0xAC00...0xD7A3).contains(code)
+        }.map { $0 }
+    }
+}
+
+// The editor and v1 backups supply pairs of Korean text and a Japanese cue.
+struct PersonalLesson: Decodable {
+    let title: String
+    let items: [[String]]
+
+    var isValid: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        (1...200).contains(items.count) && items.allSatisfy {
+            $0.count == 2 && Question.validAnswer($0[0]) && !$0[1].isEmpty &&
+            $0.allSatisfy { $0.count <= 150 }
+        }
+    }
+}
+
+struct Question: Codable, Identifiable {
+    let id: String
+    let answer: String
+    let prompt: String
+    var original: String?
+    var note: String?
+    var start: Double?
+    var end: Double?
+
+    static func validAnswer(_ value: String) -> Bool {
+        !value.syllables.isEmpty && value.precomposedStringWithCanonicalMapping.unicodeScalars.allSatisfy {
+            (0xAC00...0xD7A3).contains($0.value) || " .,!?。！？".unicodeScalars.contains($0)
+        }
+    }
+
+    static func clean(_ value: String) -> String {
+        value.precomposedStringWithCanonicalMapping.filter { !$0.isWhitespace && !"。！？.,?!".contains($0) }
+    }
+
+    func matches(_ input: String) -> Bool {
+        let typed = Self.clean(input)
+        return typed == Self.clean(answer) || original.map { Self.clean($0) == typed } == true
+    }
+}
+
+struct Lesson: Codable, Identifiable {
+    let id: String
+    let title: String
+    var level: Int?
+    var page: Int?
+    var topic: String?
+    var audioURL: String?
+    var japaneseAudio: Bool?
+    let items: [Question]
+}
+
+struct Workbook: Codable, Identifiable {
+    let schema: Int
+    let id: String
+    let version: Int
+    let title: String
+    let lessons: [Lesson]
+
+    var count: Int { lessons.reduce(0) { $0 + $1.items.count } }
+
+    func key(for lesson: Lesson) -> String { "d/\(id)/\(lesson.id)" }
+
+    static func personal(_ book: PersonalLesson, id: String) throws -> Workbook {
+        guard book.isValid else { throw AppProblem("自作問題の書式を確認してください。") }
+        let items = book.items.enumerated().map { i, pair in
+            Question(id: String(i+1), answer: pair[0], prompt: pair[1])
+        }
+        return Workbook(schema: 1, id: id, version: 1, title: book.title,
+                        lessons: [Lesson(id: "1", title: book.title, items: items)])
+    }
+
+    static func read(_ url: URL) throws -> Workbook {
+        let limit = 4 * 1024 * 1024
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        guard let size, size <= limit else { throw AppProblem("問題集は4 MB以内にしてください。") }
+        let data = try Data(contentsOf: url)
+        guard data.count <= limit, let pack = try? JSONDecoder().decode(Self.self, from: data) else {
+            throw AppProblem("問題集のJSON形式を確認してください。")
+        }
+        try pack.validate()
+        return pack
+    }
+
+    func validate() throws {
+        func validID(_ s: String) -> Bool {
+            (1...80).contains(s.utf8.count) && s.utf8.allSatisfy {
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,95].contains($0)
+            }
+        }
+        func text(_ s: String) -> Bool {
+            !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && s.count <= 300
+        }
+        guard schema == 1, version > 0, validID(id), text(title),
+              (1...500).contains(lessons.count), Set(lessons.map(\.id)).count == lessons.count else {
+            throw AppProblem("問題集の形式、ID、版番号、レッスン数を確認してください。")
+        }
+        for lesson in lessons {
+            let invalid = AppProblem("「\(lesson.title)」のID、問題文、音声区間を確認してください。")
+            guard validID(lesson.id), text(lesson.title), (1...200).contains(lesson.items.count),
+                  Set(lesson.items.map(\.id)).count == lesson.items.count,
+                  lesson.level.map({ (1...6).contains($0) }) ?? true else { throw invalid }
+            if let raw = lesson.audioURL {
+                guard let url = URL(string: raw), url.scheme == "https", url.host?.isEmpty == false,
+                      url.user == nil, url.password == nil else { throw invalid }
+            }
+            for item in lesson.items {
+                guard validID(item.id), text(item.prompt), text(item.answer), Question.validAnswer(item.answer),
+                      item.original.map({ text($0) && !$0.syllables.isEmpty }) ?? true else { throw invalid }
+                if lesson.audioURL != nil || item.start != nil || item.end != nil {
+                    guard lesson.audioURL != nil, let start = item.start, let end = item.end,
+                          start >= 0, end > start, end <= 86400 else { throw invalid }
+                }
+            }
+        }
+    }
+}
+
+// Reference strings use a separator forbidden in every component ID.
+struct QuestionRef: Codable, Hashable {
+    let lesson: String
+    let item: String
+    var key: String { "\(lesson)/\(item)" }
+    init(_ lesson: String, _ item: String) {
+        self.lesson = lesson
+        self.item = item
+    }
+    init?(_ key: String) {
+        guard let i = key.lastIndex(of: "/") else { return nil }
+        self.init(String(key[..<i]), String(key[key.index(after: i)...]))
+    }
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let key = try? value.decode(String.self), let ref = QuestionRef(key) {
+            self = ref
+        } else {
+            let pair = try value.decode([Int].self)
+            guard pair.count == 2, let ref = Self.legacy(pair[0], pair[1]) else { throw AppProblem("問題番号が不正です。") }
+            self = ref
+        }
+    }
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        try value.encode(key)
+    }
+
+    // Only v1 used positional references: 12 daily, 10 thematic, then user lessons.
+    static func legacy(_ index: Int, _ item: Int) -> QuestionRef? {
+        guard index >= 0, (0..<200).contains(item) else { return nil }
+        let key: String
+        switch index {
+        case 0..<12: key = "d/daily/\(index+1)"
+        case 12..<22: key = "d/themes/\(index-11)"
+        default: key = "d/user-v1-\(index-22)/1"
+        }
+        return QuestionRef(key, String(item+1))
+    }
+}
+
+struct Catalog {
+    let packs: [Workbook]
+    let order: [String]
+    let lessons: [String:Lesson]
+    let questions: [QuestionRef:Question]
+
+    init(bundled: [Workbook], progress: Progress) {
+        let installed = progress.installed ?? []
+        let hidden = progress.hidden ?? []
+        let overrides = Set(installed.map(\.id))
+        packs = bundled.filter { !hidden.contains($0.id) && !overrides.contains($0.id) } + installed
+        var keys = [String](), byKey = [String:Lesson](), byRef = [QuestionRef:Question]()
+        for pack in packs {
+            for lesson in pack.lessons {
+                let key = pack.key(for: lesson)
+                keys.append(key)
+                byKey[key] = lesson
+                for item in lesson.items { byRef[QuestionRef(key, item.id)] = item }
+            }
+        }
+        order = keys
+        lessons = byKey
+        questions = byRef
+    }
+
+    func references(_ key: String) -> [QuestionRef] {
+        lessons[key]?.items.map { QuestionRef(key, $0.id) } ?? []
+    }
+
+    func examPool(_ grade: Int) -> [QuestionRef] {
+        order.filter { lessons[$0]?.level == grade }.flatMap(references)
+    }
+
+    func nextLesson(after key: String) -> String? {
+        guard let i = order.firstIndex(of: key), i+1 < order.count,
+              order[i+1].split(separator: "/").dropLast() == key.split(separator: "/").dropLast() else { return nil }
+        return order[i+1]
+    }
+}

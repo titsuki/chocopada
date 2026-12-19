@@ -1,14 +1,4 @@
 import Foundation
-import SwiftUI
-import UniformTypeIdentifiers
-
-struct Book: Codable {
-    var title: String
-    var level: Int?
-    var page: Int?
-    var topic: String?
-    var items: [[String]]
-}
 
 struct StudyDay: Codable {
     var count = 0
@@ -20,7 +10,7 @@ struct StudyDay: Codable {
 }
 
 struct Round: Codable {
-    var items: [[Int]]
+    var items: [QuestionRef]
     var pos = 0
     var results: [Bool] = []
     var letter = 0
@@ -32,18 +22,20 @@ struct Round: Codable {
     var drawings: [Data]?
     var drawingWidths: [Double]?
     var score: Int { results.filter { $0 }.count }
-    var ref: [Int] { items[pos] }
-    var key: String { "\(ref[0]):\(ref[1])" }
+    var ref: QuestionRef { items[pos] }
 }
 
 struct Progress: Codable {
-    var version = 1
-    var current = "d0"
+    var version = 2
+    var installed: [Workbook]?
+    var hidden: Set<String>?
+    var bundleVersions: [String:Int]?
+    var current = ""
     var sessions: [String:Round] = [:]
     var history: [String:StudyDay] = [:]
     var best: [String:Int] = [:]
     var review: [String] = []
-    var custom: [Book] = []
+    var authored: Set<String>?
     var delay = 820
     var pen = false
     var auto = true
@@ -62,68 +54,154 @@ struct Progress: Codable {
         }
         return n
     }
-    static func references(_ list: [String]) -> [[Int]] {
-        list.map { $0.split(separator: ":").compactMap { Int($0) } }
+    static func initial(_ bundled: [Workbook]) -> Progress {
+        var p = Progress()
+        p.reconcile(bundled)
+        return p
     }
-    static func valid(_ book: Book) -> Bool {
-        !book.title.isEmpty && (1...200).contains(book.items.count) && book.items.allSatisfy {
-            $0.count == 2 && !$0[0].syllables.isEmpty && !$0[1].isEmpty &&
-            $0[0].precomposedStringWithCanonicalMapping.unicodeScalars.allSatisfy {
-                (0xAC00...0xD7A3).contains($0.value) || " .,!?。！？".unicodeScalars.contains($0)
-            } && $0.allSatisfy { $0.count <= 150 }
+
+    mutating func create(_ book: PersonalLesson, bundled: [Workbook]) throws -> String {
+        let id = "user-" + UUID().uuidString.lowercased()
+        try install(Workbook.personal(book, id: id), bundled: bundled)
+        authored = (authored ?? []).union([id])
+        return "d/\(id)/1"
+    }
+
+    mutating func install(_ pack: Workbook, bundled: [Workbook]) throws {
+        try pack.validate()
+        let old = Catalog(bundled: bundled, progress: self)
+        if let current = old.packs.first(where: { $0.id == pack.id }), current.version >= pack.version {
+            throw AppProblem("同じIDの問題集が登録済みです。更新には現在の第\(current.version)版より新しい版を選んでください。")
+        }
+        hidden?.remove(pack.id)
+        var next = installed ?? []
+        next.removeAll { $0.id == pack.id }
+        next.append(pack)
+        installed = next
+        reconcile(bundled, previous: old)
+    }
+
+    mutating func remove(_ id: String, bundled: [Workbook]) {
+        installed?.removeAll { $0.id == id }
+        authored?.remove(id)
+        if bundled.contains(where: { $0.id == id }) {
+            hidden = (hidden ?? []).union([id])
+        }
+        reconcile(bundled)
+    }
+
+    mutating func restore(_ id: String, bundled: [Workbook]) {
+        hidden?.remove(id)
+        reconcile(bundled)
+    }
+
+    // A round is a snapshot of its question order. Keep it only while the
+    // same answers can still be scored, including in mixed review/exam rounds.
+    private mutating func reconcile(_ bundled: [Workbook], previous: Catalog? = nil) {
+        let catalog = Catalog(bundled: bundled, progress: self)
+        let versions = Dictionary(uniqueKeysWithValues: bundled.map { ($0.id, $0.version) })
+        let pinned = Set((installed ?? []).map(\.id))
+        let changed = (bundleVersions ?? [:]).filter {
+            !pinned.contains($0.key) && versions[$0.key] != $0.value
+        }.keys
+        bundleVersions = versions
+        review.removeAll { key in
+            guard let ref = QuestionRef(key) else { return true }
+            return catalog.questions[ref] == nil
+        }
+        func compatible(_ ref: QuestionRef) -> Bool {
+            guard let question = catalog.questions[ref] else { return false }
+            if let previous { return previous.questions[ref]?.answer == question.answer }
+            return !changed.contains { ref.lesson.hasPrefix("d/\($0)/") }
+        }
+        sessions = sessions.filter { key, round in
+            round.items.allSatisfy(compatible) &&
+                (!key.hasPrefix("d/") || round.items == catalog.references(key))
+        }
+        best = best.filter { key, _ in
+            guard key.hasPrefix("d/") else { return true }
+            let refs = catalog.references(key)
+            return !refs.isEmpty && refs.allSatisfy(compatible) && (previous == nil || previous?.references(key) == refs)
+        }
+        if sessions[current] == nil {
+            if catalog.lessons[current] == nil { current = catalog.order.first ?? "" }
+            if !current.isEmpty && sessions[current] == nil {
+                sessions[current] = Round(items: catalog.references(current))
+            }
         }
     }
-    static func decode(_ data: Data, library: [Book]) throws -> Progress {
+
+    private mutating func migrateV1(_ data: Data) throws {
+        struct Legacy: Decodable { let custom: [PersonalLesson] }
+        let old = try JSONDecoder().decode(Legacy.self, from: data)
+        let packs = try old.custom.enumerated().map { i, book in
+            try Workbook.personal(book, id: "user-v1-\(i)")
+        }
+        installed = packs
+        authored = Set(packs.map(\.id))
+        hidden = nil
+        func lessonKey(_ key: String) throws -> String {
+            guard key.hasPrefix("d") else { return key }
+            guard let index = Int(key.dropFirst()), key == "d\(index)",
+                  let ref = QuestionRef.legacy(index, 0) else { throw AppProblem("レッスン番号が不正です。") }
+            return ref.lesson
+        }
+        current = try lessonKey(current)
+        sessions = try Dictionary(uniqueKeysWithValues: sessions.map { (try lessonKey($0.key), $0.value) })
+        best = try Dictionary(uniqueKeysWithValues: best.map { (try lessonKey($0.key), $0.value) })
+        review = try review.map { key in
+            let parts = key.components(separatedBy: ":")
+            guard parts.count == 2, let i = Int(parts[0]), let j = Int(parts[1]),
+                  let ref = QuestionRef.legacy(i, j) else { throw AppProblem("復習リストが不正です。") }
+            return ref.key
+        }
+        version = 2
+    }
+
+    static let maxBytes = 32 * 1024 * 1024
+
+    static func decode(_ data: Data, library: [Workbook]) throws -> Progress {
         let invalid = AppProblem("保存ファイルが不正か、別のバージョンです。")
-        guard data.count <= 32*1024*1024 else { throw invalid }
-        let p = try JSONDecoder().decode(Progress.self, from: data)
-        let books = library + p.custom
-        func validPair(_ pair: [Int]) -> Bool {
-            pair.count == 2 && books.indices.contains(pair[0]) && books[pair[0]].items.indices.contains(pair[1])
-        }
-        guard p.version == 1, p.custom.allSatisfy({ valid($0) }),
-              p.sessions[p.current] != nil, (0...10000).contains(p.delay),
-              references(p.review).allSatisfy(validPair),
+        guard data.count <= maxBytes else { throw invalid }
+        var p = try JSONDecoder().decode(Progress.self, from: data)
+        let legacy = p.version == 1
+        if legacy { try p.migrateV1(data) }
+        let installed = p.installed ?? []
+        guard p.version == 2, (0...10000).contains(p.delay),
+              Set(installed.map(\.id)).count == installed.count,
+              Set(installed.map(\.id)).isDisjoint(with: p.hidden ?? []),
               Set(p.review).count == p.review.count,
-              p.review.allSatisfy({ $0.range(of:"^[0-9]+:[0-9]+$",options:.regularExpression) != nil }),
               p.history.values.allSatisfy({ (0...1000000).contains($0.count) && $0.correct >= 0 && $0.correct <= $0.count })
         else { throw invalid }
-        for (key,r) in p.sessions {
-            guard r.items.indices.contains(r.pos), r.items.allSatisfy(validPair),
-                  r.results.count == r.pos + (r.shown ? 1 : 0), [0,1].contains(r.active),
-                  key == "r" || key == "d\(r.ref[0])" || (1...6).contains(where: { key == "t\($0)" }),
+        for pack in installed { try pack.validate() }
+        for (_,r) in p.sessions {
+            guard r.items.indices.contains(r.pos), r.results.count == r.pos + (r.shown ? 1 : 0),
+                  [0,1].contains(r.active), r.letter >= 0,
                   r.drawings == nil || r.drawings?.count == 2,
                   r.drawingWidths == nil || (r.drawingWidths?.count == 2 && r.drawingWidths!.allSatisfy { $0 >= 1 && $0 <= 4096 })
             else { throw invalid }
-            let length = books[r.ref[0]].items[r.ref[1]][0].syllables.count
-            guard r.letter >= 0, r.letter < length || (r.shown && r.letter == length) else { throw invalid }
+        }
+        let versions = Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0.version) })
+        if legacy {
+            p.bundleVersions = versions.merging(["daily": 1, "themes": 1]) { _, old in old }
+        }
+        guard p.bundleVersions != nil else { throw invalid }
+        if p.bundleVersions != versions { p.reconcile(library) }
+        let catalog = Catalog(bundled: library, progress: p)
+        guard p.sessions[p.current] != nil || (catalog.order.isEmpty && p.current.isEmpty),
+              p.review.allSatisfy({ key in QuestionRef(key).map { catalog.questions[$0] != nil } ?? false })
+        else { throw invalid }
+        for (key,r) in p.sessions {
+            guard r.items.allSatisfy({ catalog.questions[$0] != nil }),
+                  let question = catalog.questions[r.ref] else { throw invalid }
+            if key.hasPrefix("d/") {
+                guard r.items == catalog.references(key) else { throw invalid }
+            } else if key != "r" {
+                guard (1...6).contains(where: { key == "t\($0)" }), r.items.count == 10 else { throw invalid }
+            }
+            let length = question.answer.syllables.count
+            guard r.letter < length || (r.shown && r.letter == length) else { throw invalid }
         }
         return p
-    }
-}
-
-struct BackupFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.json] }
-    var data: Data
-    init(_ bytes: Data) { data = bytes }
-    init(configuration: ReadConfiguration) throws {
-        guard let bytes = configuration.file.regularFileContents else { throw AppProblem("読み込めません。") }
-        self.data = bytes
-    }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
-}
-
-enum LocalStore {
-    static var file: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Progress.json")
-    }
-    static func store(_ data: Data) throws {
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen])
-    }
-    static func keepPrevious() throws {
-        if FileManager.default.fileExists(atPath: file.path) {
-            try Data(contentsOf: file).write(to: file.deletingLastPathComponent().appendingPathComponent("Previous.json"), options: .atomic)
-        }
     }
 }

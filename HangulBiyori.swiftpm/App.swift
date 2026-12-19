@@ -52,6 +52,29 @@ struct CardButton: ButtonStyle {
     @FocusState private var typing: Bool
 
     var body: some View {
+        ZStack {
+            if study.hasLesson {
+                workspace
+            } else {
+                ContentUnavailableView {
+                    Label("問題集がありません", systemImage:"books.vertical")
+                } description: {
+                    Text("管理から問題集を追加するか、自作のレッスンを登録してください。")
+                } actions: {
+                    Button("問題集を開く") { study.open(.library) }.buttonStyle(.borderedProminent)
+                    Button("設定・バックアップ") { study.open(.settings) }
+                }
+            }
+        }
+        .sheet(item:$study.panel) { page in
+            Panels(study:study, page:page).preferredColorScheme(.light)
+        }
+        .alert("ハングル日和",isPresented:Binding(get:{ study.error != nil && study.panel == nil },set:{ if !$0 { study.error = nil } })) {
+            Button("閉じる",role:.cancel) {}
+        } message: { Text(study.error ?? "") }
+    }
+
+    private var workspace: some View {
         GeometryReader { space in
             let short = space.size.height < 840
             let narrow = space.size.width < 625
@@ -162,12 +185,6 @@ struct CardButton: ButtonStyle {
             .frame(maxWidth:.infinity,maxHeight:.infinity)
             .background(Color.paper.ignoresSafeArea())
         }
-        .sheet(item:$study.panel) { page in
-            Panels(study:study, page:page).preferredColorScheme(.light)
-        }
-        .alert("ハングル日和",isPresented:Binding(get:{ study.error != nil && study.panel == nil },set:{ if !$0 { study.error = nil } })) {
-            Button("閉じる",role:.cancel) {}
-        } message: { Text(study.error ?? "") }
     }
 
     private var actionLabel: String {
@@ -179,6 +196,7 @@ struct CardButton: ButtonStyle {
 
     private var message: String {
         if !study.note.isEmpty { return study.note }
+        if !study.audioStatus.isEmpty { return study.audioStatus }
         if study.state.keyboard { return "韓国語を入力してください。スペースは省略できます。" }
         if study.exam || study.state.delay == 0 { return "1文字ずつ書いて「判定する」を押してください。" }
         return "左右のマスに交互に、1文字ずつ書いてください。"
@@ -211,6 +229,12 @@ struct CardButton: ButtonStyle {
 
     private static let illustration: UIImage? = (try? Files.resource("Seoul","png")).flatMap { UIImage(contentsOfFile:$0.path) }
 
+    private var prompt: String {
+        if !study.round.shown, study.lesson.audioURL != nil, study.lesson.japaneseAudio != true,
+           let topic = study.lesson.topic { return topic }
+        return study.question.prompt
+    }
+
     private func header(height:CGFloat,narrow:Bool) -> some View {
         ZStack(alignment:.trailing) {
             Color(red:0.88,green:0.955,blue:1)
@@ -222,9 +246,9 @@ struct CardButton: ButtonStyle {
                     Image(systemName:"speaker.wave.2.fill")
                         .font(.title2).foregroundStyle(.white).frame(width:narrow ? 46 : 64,height:narrow ? 46 : 64)
                         .background(Color.royal,in:Circle())
-                }.accessibilityLabel("韓国語を聞く")
+                }.accessibilityLabel("問題の音声を聞く")
                 VStack(alignment:.leading,spacing:4) {
-                    Text(study.question[1]).font(narrow ? .headline : .title3.bold())
+                    Text(prompt).font(narrow ? .headline : .title3.bold())
                         .lineLimit(2).minimumScaleFactor(0.65)
                     Button { study.listen(slow:true) } label: {
                         Label("ゆっくり",systemImage:"tortoise").font(.subheadline.bold()).foregroundStyle(Color.royal)
@@ -284,7 +308,13 @@ struct CardButton: ButtonStyle {
             Image(systemName:ok ? "checkmark.seal.fill" : "bookmark.fill")
                 .foregroundStyle(ok ? Color.pine : Color.orange).font(.largeTitle)
             Text(ok ? "正解！" : "復習リストに追加しました").font(.title3.bold())
-            Text(study.question[0]).font(.title.bold()).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.55)
+            ScrollView {
+                VStack(spacing: 6) {
+                    Text(study.question.answer).font(.title.bold())
+                    if let original = study.question.original { Text(original).font(.body) }
+                    if let note = study.question.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                }.frame(maxWidth:.infinity).multilineTextAlignment(.center)
+            }.scrollBounceBehavior(.basedOnSize)
         }
     }
 }
