@@ -170,9 +170,27 @@ MP3の取得や再生に失敗したときは、iPadが `answer` を韓国語で
 
 アプリのビルド番号 `bundleVersion` はリリースごとに増やす整数です。
 
-Python の `jsonschema`（4.18以上）があれば、`python3 Tests/test_workbook_schema.py` で各版の定義、同梱教材、上記のJSON例を検査できます。ファイルサイズ、IDの重複、開始秒と終了秒の大小関係などはアプリ側で検査します。
+### 自動テストと実機確認
 
-リポジトリのルートで `Tests/run.sh` を実行します。Swiftファイルの構文、教材、採点、旧データ移行、追加・更新・削除、復元を確認できます。SwiftUIの表示、Apple Pencil、MP3の再生と低速再生、通信できないときの読み上げはiPadで確認してください。
+[GitHub Actions の CI](.github/workflows/ci.yml) はプルリクエストと `main` への push で実行します。Actions タブの「CI」から手動でも実行できます。
+
+- **Workbooks and releases**（Ubuntu）で問題集の各版の定義、同梱教材、上記のJSON例、リリース用スクリプトを検査します。アプリの版と `CHANGELOG.md` の先頭の版を照合し、同じ版の Git タグがまだなければ、互換性の記載も現在の実装と照合します。
+- **Swift tests and iPad app type checks**（macOS）で教材の読み込み、採点、旧データ移行、問題集の追加・更新・削除、学習記録の復元を検査します。iOS SDK で通常版と `CLOUD_SYNC` 有効版の型も検査します。
+
+ローカルではリポジトリのルートで次を実行します。CI の Python は 3.14 です。
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r Tests/requirements.txt
+python3 -m unittest discover -s Tests -p 'test_*.py' -v
+python3 .agents/skills/bump-version/scripts/release.py check
+Tests/run.sh
+```
+
+リリース前には `python3 .agents/skills/bump-version/scripts/release.py check 1.0.0` の版番号を対象の版に置き換えて、互換性の記載まで確認します。
+
+問題集のファイルサイズ、IDの重複、開始秒と終了秒の大小関係などはアプリ側で検査します。`Tests/run.sh` は iOS SDK がない環境ではアプリの型検査を省略します。SwiftUIの表示、Apple Pencil、MP3の再生と低速再生、通信できないときの読み上げはiPadで確認してください。
 
 ## ライセンス
 

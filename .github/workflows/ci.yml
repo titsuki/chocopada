@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Workbooks and releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install test dependencies
+        run: python3 -m pip install -r Tests/requirements.txt
+      - name: Test workbook schemas, README examples and release tooling
+        run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
+      - name: Check the app version and changelog
+        run: |
+          helper=.agents/skills/bump-version/scripts/release.py
+          test -s CHANGELOG.md
+          version=$(python3 "$helper" check)
+          # Published notes describe the tagged app, even as formats evolve on main.
+          if ! git show-ref --verify --quiet "refs/tags/$version"; then
+            python3 "$helper" check "$version"
+          fi
+
+  swift:
+    name: Swift tests and iPad app type checks
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify Xcode and the iOS SDK
+        run: |
+          xcodebuild -version
+          swiftc -version
+          xcrun --sdk iphoneos --show-sdk-path
+      - name: Run Swift tests and type-check the app
+        run: Tests/run.sh
