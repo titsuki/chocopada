@@ -453,7 +453,13 @@ try corrupt.write(to: store.file)
 let failedLaunch = launch().recovery!
 assert(failedLaunch.candidate?.record.total == 10 && !failedLaunch.retryOnly)
 assert(bytes(failedLaunch.original!) == corrupt && bytes(store.previous) == newBytes)
-assert(launch().recovery?.original == failedLaunch.original && bytes(store.file) == corrupt)
+// Directory enumeration may return a relative URL or a different /var alias on macOS.
+let preserved = failedLaunch.original!
+let retried = launch().recovery!
+assert(retried.original?.resolvingSymlinksInPath().path == preserved.resolvingSymlinksInPath().path)
+let copies = try fm.contentsOfDirectory(atPath: preserved.deletingLastPathComponent().path)
+assert(copies == [preserved.lastPathComponent])
+assert(bytes(preserved) == corrupt && bytes(store.file) == corrupt)
 try Data().write(to: store.previous)
 assert(launch().recovery?.candidate == nil && bytes(store.previous) == Data())
 try fm.removeItem(at: store.previous)
