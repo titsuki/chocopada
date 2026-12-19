@@ -102,9 +102,13 @@ struct Lesson: Codable, Identifiable {
 }
 
 struct Workbook: Codable, Identifiable {
-    let schema: Int
+    // Format for newly authored workbooks. Each title has its own revision (version).
+    static let currentSchema = SemanticVersion(1, 0, 0)
+    static let supportedSchemas = [currentSchema]
+
+    let schema: SemanticVersion
     let id: String
-    let version: Int
+    let version: SemanticVersion
     let title: String
     let lessons: [Lesson]
 
@@ -117,7 +121,7 @@ struct Workbook: Codable, Identifiable {
         let items = book.items.enumerated().map { i, pair in
             Question(id: String(i+1), answer: pair[0], prompt: pair[1])
         }
-        return Workbook(schema: 1, id: id, version: 1, title: book.title,
+        return Workbook(schema: currentSchema, id: id, version: SemanticVersion(1, 0, 0), title: book.title,
                         lessons: [Lesson(id: "1", title: book.title, items: items)])
     }
 
@@ -126,14 +130,23 @@ struct Workbook: Codable, Identifiable {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
         guard let size, size <= limit else { throw AppProblem("問題集は4 MB以内にしてください。") }
         let data = try Data(contentsOf: url)
-        guard data.count <= limit, let pack = try? JSONDecoder().decode(Self.self, from: data) else {
-            throw AppProblem("問題集のJSON形式を確認してください。")
-        }
+        guard data.count <= limit else { throw AppProblem("問題集は4 MB以内にしてください。") }
+        let pack: Workbook
+        do { pack = try JSONDecoder().decode(Self.self, from: data) }
+        catch is DecodingError { throw AppProblem("問題集のJSON形式を確認してください。") }
         try pack.validate()
         return pack
     }
 
+    private static func checkSchema(_ schema: SemanticVersion) throws {
+        guard supportedSchemas.contains(schema) else {
+            let supported = supportedSchemas.map(\.description).joined(separator: "、")
+            throw AppProblem("問題集のスキーマ \(schema) には対応していません。このアプリの対応スキーマは \(supported) です。")
+        }
+    }
+
     func validate() throws {
+        try Self.checkSchema(schema)
         func validID(_ s: String) -> Bool {
             (1...80).contains(s.utf8.count) && s.utf8.allSatisfy {
                 (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,95].contains($0)
@@ -142,7 +155,7 @@ struct Workbook: Codable, Identifiable {
         func text(_ s: String) -> Bool {
             !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && s.count <= 300
         }
-        guard schema == 1, version > 0, validID(id), text(title),
+        guard version > SemanticVersion(0, 0, 0), validID(id), text(title),
               (1...500).contains(lessons.count), Set(lessons.map(\.id)).count == lessons.count else {
             throw AppProblem("問題集の形式、ID、版番号、レッスン数を確認してください。")
         }
@@ -164,6 +177,25 @@ struct Workbook: Codable, Identifiable {
                 }
             }
         }
+    }
+}
+
+extension Workbook {
+    // Check the format before decoding version-specific fields, including in backups.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        guard let schema = try? values.decode(SemanticVersion.self, forKey: .schema) else {
+            throw AppProblem("問題集の「schema」を「1.0.0」のように指定してください。")
+        }
+        try Self.checkSchema(schema)
+        self.schema = schema
+        id = try values.decode(String.self, forKey: .id)
+        guard let revision = try? values.decode(SemanticVersion.self, forKey: .version) else {
+            throw AppProblem("問題集の「version」を「1.0.0」のように指定してください。")
+        }
+        version = revision
+        title = try values.decode(String.self, forKey: .title)
+        lessons = try values.decode([Lesson].self, forKey: .lessons)
     }
 }
 

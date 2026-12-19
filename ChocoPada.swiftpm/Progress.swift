@@ -47,10 +47,11 @@ struct Round: Codable {
 }
 
 struct Progress: Codable {
-    var version = 2
+    static let currentVersion = SemanticVersion(2, 0, 0)
+    private(set) var version = currentVersion
     var installed: [Workbook]?
     var hidden: Set<String>?
-    var bundleVersions: [String:Int]?
+    var bundleVersions: [String:SemanticVersion]?
     var current = ""
     var sessions: [String:Round] = [:]
     var history: [String:StudyDay] = [:]
@@ -92,7 +93,7 @@ struct Progress: Codable {
         try pack.validate()
         let old = Catalog(bundled: bundled, progress: self)
         if let current = old.packs.first(where: { $0.id == pack.id }), current.version >= pack.version {
-            throw AppProblem("同じIDの問題集が登録済みです。更新には現在の第\(current.version)版より新しい版を選んでください。")
+            throw AppProblem("同じIDの問題集が登録済みです。更新には現在のバージョン \(current.version) より新しい版を選んでください。")
         }
         hidden?.remove(pack.id)
         var next = installed ?? []
@@ -176,7 +177,7 @@ struct Progress: Codable {
                   let ref = QuestionRef.legacy(i, j) else { throw AppProblem("復習リストが不正です。") }
             return ref.key
         }
-        version = 2
+        version = Self.currentVersion
     }
 
     nonisolated static let maxBytes = 32 * 1024 * 1024
@@ -185,10 +186,13 @@ struct Progress: Codable {
         let invalid = AppProblem("保存ファイルが不正か、別のバージョンです。")
         guard data.count <= maxBytes else { throw invalid }
         var p = try JSONDecoder().decode(Progress.self, from: data)
-        let legacy = p.version == 1
+        let legacy = p.version == SemanticVersion(1, 0, 0)
         if legacy { try p.migrateV1(data) }
         let installed = p.installed ?? []
-        guard p.version == 2, (0...10000).contains(p.delay),
+        guard p.version == currentVersion else {
+            throw AppProblem("学習記録の保存形式 \(p.version) には対応していません。現行の保存形式は \(currentVersion) です。")
+        }
+        guard (0...10000).contains(p.delay),
               Set(installed.map(\.id)).count == installed.count,
               Set(installed.map(\.id)).isDisjoint(with: p.hidden ?? []),
               Set(p.review).count == p.review.count,
@@ -204,7 +208,8 @@ struct Progress: Codable {
         }
         let versions = Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0.version) })
         if legacy {
-            p.bundleVersions = versions.merging(["daily": 1, "themes": 1]) { _, old in old }
+            let initial = SemanticVersion(1, 0, 0)
+            p.bundleVersions = versions.merging(["daily": initial, "themes": initial]) { _, old in old }
         }
         guard p.bundleVersions != nil else { throw invalid }
         if p.bundleVersions != versions { p.reconcile(library) }

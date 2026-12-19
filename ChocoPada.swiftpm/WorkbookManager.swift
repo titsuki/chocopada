@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
                 }
                 if !status.isEmpty { Text(status).font(.callout) }
             } footer: {
-                Text("「ファイル」から問題集のJSONを選びます。同じIDで版番号が大きいものを読み込むと更新できます。")
+                Text("「ファイル」から問題集のJSONを選びます。同じIDでバージョンが新しいものを読み込むと更新できます。")
             }
             Section("登録済み") {
                 ForEach(study.catalog.packs) { pack in
@@ -97,13 +97,13 @@ import UniformTypeIdentifiers
     }
 
     private func details(_ pack: Workbook) -> String {
-        return "\(pack.id)　 第\(pack.version)版　 \(pack.lessons.count)レッスン・\(pack.count)問"
+        return "\(pack.id)　 v\(pack.version)　 スキーマ \(pack.schema)　 \(pack.lessons.count)レッスン・\(pack.count)問"
     }
 
     private func preview(_ pack: Workbook) -> String {
         var text = pack.title + "\n" + details(pack)
         if let current = study.catalog.packs.first(where: { $0.id == pack.id }) {
-            text += "\n「\(current.title)」第\(current.version)版を置き換えます。問題の構成や答えが変わるレッスンは最初からになります。"
+            text += "\n「\(current.title)」 v\(current.version) を置き換えます。問題の構成や答えが変わるレッスンは最初からになります。"
         }
         let hosts = Set(pack.lessons.compactMap { URL(string: $0.audioURL ?? "")?.host })
         if !hosts.isEmpty { text += "\n音声の取得先　" + hosts.sorted().joined(separator: "、") }

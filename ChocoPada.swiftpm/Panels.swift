@@ -304,6 +304,8 @@ import UniformTypeIdentifiers
             cloud
             Section {
                 Text("\(study.state.total)問  ・  \(study.state.history.count)日分の記録")
+                Text("学習記録の保存形式 \(study.state.version.description)")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Button("ファイルに書き出す") {
                     do { file = BackupFile(try JSONEncoder().encode(study.state)); exporting = true }
                     catch { status = error.localizedDescription }

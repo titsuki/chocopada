@@ -5,7 +5,7 @@ test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 swiftc -frontend -parse ChocoPada.swiftpm/*.swift
 # Exercise the package build flag without a generated Bundle.module accessor.
-swiftc -swift-version 5 -D SWIFT_PACKAGE ChocoPada.swiftpm/Workbook.swift ChocoPada.swiftpm/Progress.swift ChocoPada.swiftpm/Files.swift ChocoPada.swiftpm/DriveFile.swift Tests/main.swift -o "$test_dir/test"
+swiftc -swift-version 5 -D SWIFT_PACKAGE ChocoPada.swiftpm/SemanticVersion.swift ChocoPada.swiftpm/Workbook.swift ChocoPada.swiftpm/Progress.swift ChocoPada.swiftpm/Files.swift ChocoPada.swiftpm/DriveFile.swift Tests/main.swift -o "$test_dir/test"
 cp -R ChocoPada.swiftpm/Resources "$test_dir/ChocoPada_AppModule.bundle"
 "$test_dir/test" --resources-only
 mv "$test_dir/ChocoPada_AppModule.bundle" "$test_dir/Resources"

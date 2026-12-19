@@ -11,7 +11,7 @@
 
 ### JSONの契約
 
-- 問題集ファイルは4 MiB以下。`schema` は1、`version` は正の整数。1冊1〜500レッスン、各1〜200問。IDは英数字・ハイフン・下線・ピリオドの1〜80文字で、各階層内で一意にする。レッスンの `level` は任意で1〜6。E00016 (ChocoPada.swiftpm/Workbook.swift)
+- 問題集ファイルは4 MiB以下。形式の版は `schema`（現行は `Workbook.currentSchema` の1.0.0、定義は `Schemas/workbook-v1.0.0.schema.json`）、教材ごとの版は `version`。どちらも `SemanticVersion` で数値比較し、X.Y.Z の文字列で書き出す。旧整数 N は N.0.0 として読む。バックアップ内を含め、問題集のデコード時に対応する形式かを先に確認する。1冊1〜500レッスン、各1〜200問。IDは英数字・ハイフン・下線・ピリオドの1〜80文字で、各階層内で一意にする。レッスンの `level` は任意で1〜6。E00016 (ChocoPada.swiftpm/Workbook.swift)
 - 各問に `answer` と `prompt` が必要。手書きの対象はハングル音節。キーボードでは正規化し、空白と「。！？.,?!」を除いて解答または任意の `original` と照合する。音声はレッスンのHTTPSの `audioURL` と各問の秒数 `start`、`end` を組にし、0 ≤ start < end ≤ 86400 を検査する。E00016 (ChocoPada.swiftpm/Workbook.swift)
 
 ## 音声の再生経路
@@ -24,7 +24,7 @@ Paper が PencilKit の筆跡と幅を渡す。手書きの自動判定は初期
 
 ### 学習記録の版と互換性
 
-- 問題集の形式とは独立に、Progress の保存形式は版2。レッスンキーは `d/問題集ID/レッスンID`、QuestionRef は末尾に問題IDを追加した文字列。Round は出題順、位置、解答状況と筆跡を保持する。版1の配列位置は先頭12件を日常、次の10件をテーマ別、残りを自作に変換し、現在位置・学習回・最高点・復習を移行する。E00008 (ChocoPada.swiftpm/Progress.swift)、E00016 (ChocoPada.swiftpm/Workbook.swift)
+- 問題集の形式とは独立に、`Progress.currentVersion` は2.0.0。旧整数の1と2を読み込み、保存時に同梱教材の版や追加教材の版も X.Y.Z 形式に統一する。レッスンキーは `d/問題集ID/レッスンID`、QuestionRef は末尾に問題IDを追加した文字列。Round は出題順、位置、解答状況と筆跡を保持する。版1の配列位置は先頭12件を日常、次の10件をテーマ別、残りを自作に変換し、現在位置・学習回・最高点・復習を移行する。E00008 (ChocoPada.swiftpm/Progress.swift)、E00016 (ChocoPada.swiftpm/Workbook.swift)
 - install は同一IDの同版・旧版を拒否する。reconcile は参照が消えた復習項目を除去し、途中の学習回は参照先と解答、通常レッスンはさらにID順を検査する。端末に追加した版がない同梱教材では起動時の版番号変更で該当する回とレッスン最高点を無効化する。現在の回が消えれば利用可能なレッスンを開き、空なら教材追加画面への導線を示す。E00008 (ChocoPada.swiftpm/Progress.swift)、E00001 (ChocoPada.swiftpm/App.swift)
 - 学習記録全体の読込と LocalStore の書込は32 MiBまで。端末ファイルは原子的に更新する。起動時に読めない場合は退避を試み、警告して初期状態で始める。退避は直前の1世代で、次の置換で上書きされ得る。E00002 (ChocoPada.swiftpm/Backup.swift)、E00008 (ChocoPada.swiftpm/Progress.swift)、E00015 (ChocoPada.swiftpm/Study.swift)
 - フォルダの選択時に DriveFile が新旧の保存名を確認し、DriveLink に選んだ名前を保存する。旧版の連携情報にはファイル名がないため、旧名を使う。新旧両方があるフォルダは新規連携を保留する。`ChocoPada.swiftpm/DriveFile.swift`、`ChocoPada.swiftpm/DriveFolder.swift`

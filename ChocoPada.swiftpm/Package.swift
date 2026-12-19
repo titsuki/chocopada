@@ -10,7 +10,7 @@ let package = Package(
             name: "ちょこっとパダスギ",
             targets: ["AppModule"],
             bundleIdentifier: "app.chocopada.pencil.local",
-            displayVersion: "1.0",
+            displayVersion: "1.0.0",
             bundleVersion: "1",
             appIcon: .placeholder(icon: .pencil),
             accentColor: .presetColor(.blue),

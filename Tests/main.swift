@@ -21,6 +21,15 @@ if CommandLine.arguments.contains("--resources-only") {
     exit(0)
 }
 let catalog = Catalog(bundled: library, progress: Progress.initial(library))
+assert(Workbook.supportedSchemas.contains(Workbook.currentSchema))
+for schema in Workbook.supportedSchemas {
+    let schemaURL = URL(fileURLWithPath: "Schemas/workbook-v\(schema).schema.json")
+    let definition = try JSONSerialization.jsonObject(with: Data(contentsOf: schemaURL)) as? [String: Any]
+    let properties = definition?["properties"] as? [String: Any]
+    let format = properties?["schema"] as? [String: Any]
+    assert(format?["const"] as? String == schema.description)
+}
+
 let row = SyllableRow("  오늘은,  날씨가 좋아요! ")
 assert(row.letters == Array("오늘은날씨가좋아요"))
 assert(row.wordStarts == [3, 6])
@@ -43,7 +52,10 @@ print("OK: word gaps, partial reveal, keyboard draft, grading for all bundled qu
 let clip = Question(id: "coffee", answer: "커피 한 잔 주세요.", prompt: "コーヒーを一杯ください。",
                     original: "커피 1잔 주세요.", start: 0.5, end: 2.8)
 let audioLesson = Lesson(id: "order", title: "注文", audioURL: "https://example.com/cafe.mp3", items: [clip])
-let audioPack = Workbook(schema: 1, id: "cafe", version: 1, title: "カフェ", lessons: [audioLesson])
+let v1 = SemanticVersion(1, 0, 0)
+let v2 = SemanticVersion(2, 0, 0)
+let v3 = SemanticVersion(3, 0, 0)
+let audioPack = Workbook(schema: v1, id: "cafe", version: v1, title: "カフェ", lessons: [audioLesson])
 try audioPack.validate()
 assert(clip.matches(clip.answer))
 assert(clip.matches(String(clip.answer.syllables)))
@@ -52,7 +64,7 @@ assert(!clip.matches("wrong"))
 var reversedClip = clip
 reversedClip.end = clip.start
 let invalidLesson = Lesson(id: "a", title: "A", audioURL: audioLesson.audioURL, items: [reversedClip])
-rejects { try Workbook(schema: 1, id: "x", version: 1, title: "test", lessons: [invalidLesson]).validate() }
+rejects { try Workbook(schema: v1, id: "x", version: v1, title: "test", lessons: [invalidLesson]).validate() }
 assert(catalog.nextLesson(after: "d/daily/1") == "d/daily/2")
 assert(catalog.nextLesson(after: "d/daily/12") == nil)
 assert((1...6).map { catalog.examPool($0).count } == [20,20,50,50,40,40])
@@ -96,9 +108,33 @@ let legacy = Data("""
 """.utf8)
 let encoder = JSONEncoder()
 var p = try Progress.decode(legacy, library: library.reversed())
-assert(p.version == 2 && p.current == "d/user-v1-0/1" && p.sessions[p.current]?.draft == "한")
+assert(p.version == v2 && p.current == "d/user-v1-0/1" && p.sessions[p.current]?.draft == "한")
 assert(p.sessions["d/daily/1"]?.score == 1 && p.best["d/themes/1"] == 9)
 assert(p.review == ["d/daily/1/2","d/themes/1/3","d/user-v1-0/1/1"])
+// Older backups used integer versions in the envelope, bundled revisions and user packs.
+var oldBackup = try JSONSerialization.jsonObject(with: encoder.encode(p)) as! [String: Any]
+oldBackup["version"] = 2
+oldBackup["bundleVersions"] = ["daily": 1, "themes": 1]
+var oldPacks = oldBackup["installed"] as! [[String: Any]]
+oldPacks[0]["schema"] = 1
+oldPacks[0]["version"] = 7
+oldBackup["installed"] = oldPacks
+let upgraded = try Progress.decode(JSONSerialization.data(withJSONObject: oldBackup), library: library)
+assert(upgraded.version == v2 && upgraded.bundleVersions?["daily"] == v1)
+assert(upgraded.current == p.current && upgraded.sessions[p.current]?.draft == "한")
+assert(upgraded.best == p.best && upgraded.review == p.review && upgraded.total == 7)
+assert(upgraded.sessions["d/daily/1"]?.score == 1)
+let normalized = try JSONSerialization.jsonObject(with: encoder.encode(upgraded)) as! [String: Any]
+assert(normalized["version"] as? String == "2.0.0")
+assert((normalized["bundleVersions"] as? [String: String])?["daily"] == "1.0.0")
+let normalizedPack = (normalized["installed"] as! [[String: Any]])[0]
+assert(normalizedPack["schema"] as? String == "1.0.0" && normalizedPack["version"] as? String == "7.0.0")
+for unsupportedVersion in ["2.0.1", "2.1.0", "3.0.0", "2.0", "02.0.0"] {
+    oldBackup["version"] = unsupportedVersion
+    rejects { _ = try Progress.decode(JSONSerialization.data(withJSONObject: oldBackup), library: library) }
+}
+print("OK: integer v2 backup, nested versions, progress preservation, unsupported formats")
+
 let before = p
 let reviewRefs = p.review.compactMap { QuestionRef($0) }
 p.sessions["r"] = Round(items: reviewRefs)
@@ -110,34 +146,43 @@ p.restore("themes", bundled: library)
 assert(Catalog(bundled: library, progress: p).lessons["d/themes/1"] != nil)
 print("OK: v1 migration, custom progress, mixed review cleanup, restore")
 
-func sample(_ version: Int, _ answer: String = "하나", _ id: String = "test") -> Workbook {
+func sample(_ version: SemanticVersion, _ answer: String = "하나", _ id: String = "test") -> Workbook {
     let item = Question(id: id, answer: answer, prompt: "例")
-    return Workbook(schema: 1, id: "extra", version: version, title: "第\(version)版",
+    return Workbook(schema: v1, id: "extra", version: version, title: "第\(version)版",
                     lessons: [Lesson(id: "a", title: "A", items: [item])])
 }
+var revisions = Progress.initial([])
+for version in [v1, SemanticVersion(1, 0, 1), SemanticVersion(1, 9, 9),
+                SemanticVersion(1, 10, 0), SemanticVersion(1, 10, 2), SemanticVersion(1, 10, 10), v2] {
+    try revisions.install(sample(version), bundled: [])
+    rejects { try revisions.install(sample(version), bundled: []) }
+}
+rejects { try revisions.install(sample(SemanticVersion(1, 99, 99)), bundled: []) }
+print("OK: numeric major, minor and patch ordering")
+
 let key = "d/extra/a"
-try p.install(sample(1), bundled: library)
+try p.install(sample(v1), bundled: library)
 p.sessions[key] = Round(items: [QuestionRef(key,"test")], letter: 1, draft: "하")
 p.current = key
 p.review.append(key+"/test")
 p.best[key] = 1
-try p.install(sample(2), bundled: library)
+try p.install(sample(v2), bundled: library)
 assert(p.sessions[key]?.draft == "하" && p.best[key] == 1)
-rejects { try p.install(sample(2), bundled: library) }
-rejects { try p.install(sample(1), bundled: library) }
-rejects { try p.install(sample(3, "123"), bundled: library) }
-rejects { try p.install(sample(3, "한", "bad/id"), bundled: library) }
-let duplicate = sample(3).lessons
-rejects { try Workbook(schema: 1, id: "x", version: 1, title: "test", lessons: duplicate+duplicate).validate() }
+rejects { try p.install(sample(v2), bundled: library) }
+rejects { try p.install(sample(v1), bundled: library) }
+rejects { try p.install(sample(v3, "123"), bundled: library) }
+rejects { try p.install(sample(v3, "한", "bad/id"), bundled: library) }
+let duplicate = sample(v3).lessons
+rejects { try Workbook(schema: v1, id: "x", version: v1, title: "test", lessons: duplicate+duplicate).validate() }
 var badClip = audioLesson
 badClip.audioURL = "file:///untrusted"
-rejects { try Workbook(schema: 1, id: "x", version: 1, title: "test", lessons: [badClip]).validate() }
+rejects { try Workbook(schema: v1, id: "x", version: v1, title: "test", lessons: [badClip]).validate() }
 assert(p.sessions[key]?.draft == "하")
 p = try Progress.decode(encoder.encode(p), library: library.reversed())
-assert(p.current == key && p.installed?.last?.version == 2)
-try p.install(sample(3, "이"), bundled: library)
+assert(p.current == key && p.installed?.last?.version == v2)
+try p.install(sample(v3, "이"), bundled: library)
 assert(p.sessions[key]?.letter == 0 && p.best[key] == nil)
-try p.install(sample(4, "이", "new"), bundled: library)
+try p.install(sample(SemanticVersion(4, 0, 0), "이", "new"), bundled: library)
 assert(!p.review.contains(key+"/test"))
 p.remove("extra", bundled: library)
 assert(p.sessions[key] == nil && p.sessions[p.current] != nil && p.total == before.total)
@@ -168,9 +213,44 @@ let export = FileManager.default.temporaryDirectory.appendingPathComponent(UUID(
 defer { try? FileManager.default.removeItem(at: export) }
 try encoder.encode(personal).write(to: export)
 let copy = try Workbook.read(export)
+assert(copy.schema == Workbook.currentSchema && copy.version == v1)
 assert(copy.id == personal.id && copy.lessons[0].items[0].answer == "하나")
-try user.install(Workbook(schema: 1, id: copy.id, version: 2, title: "修正", lessons: copy.lessons), bundled: [])
+try user.install(Workbook(schema: v1, id: copy.id, version: v2, title: "修正", lessons: copy.lessons), bundled: [])
 assert(user.current == created && user.installed?.count == 1)
+assert(user.installed?.first?.schema == v1 && user.installed?.first?.version == v2)
+let future = SemanticVersion(Workbook.currentSchema.major + 1, 0, 0)
+let unsupported = Workbook(schema: future, id: copy.id, version: v3, title: "更新", lessons: copy.lessons)
+rejects { try user.install(unsupported, bundled: []) }
+assert(user.installed?.first?.version == v2 && user.current == created)
+var incompatible = user
+incompatible.installed = [unsupported]
+rejects { _ = try Progress.decode(encoder.encode(incompatible), library: []) }
+// A future schema may also change the required fields.
+try Data("{\"schema\":\"\(future)\"}".utf8).write(to: export)
+do {
+    _ = try Workbook.read(export)
+    fatalError("Accepted an unsupported workbook schema")
+} catch let error as AppProblem {
+    assert(error.reason.contains("スキーマ \(future)"))
+}
+var malformed = try JSONSerialization.jsonObject(with: encoder.encode(copy)) as! [String: Any]
+try JSONSerialization.data(withJSONObject: oldPacks[0]).write(to: export)
+let oldBook = try Workbook.read(export)
+assert(oldBook.schema == v1 && oldBook.version == SemanticVersion(7, 0, 0))
+let invalidVersions: [Any?] = [nil, NSNull(), "1", "1.0", "01.0.0", "1.00.0", "1.0.-1", "1.0.0.0",
+                               "1.0.0-beta", "+1.0.0", "1.0.0 ", "0.0.0", 0, -1, 1.5, true]
+for invalid in invalidVersions {
+    malformed["version"] = invalid
+    try JSONSerialization.data(withJSONObject: malformed).write(to: export)
+    rejects { _ = try Workbook.read(export) }
+}
+malformed["version"] = "1.0.1"
+for invalid in invalidVersions + ["1.0.1", "1.1.0", "2.0.0"] {
+    malformed["schema"] = invalid
+    try JSONSerialization.data(withJSONObject: malformed).write(to: export)
+    rejects { _ = try Workbook.read(export) }
+}
+print("OK: workbook schema, content revisions, incompatible imports and backups")
 user.remove(copy.id, bundled: [])
 assert(user.current.isEmpty && user.authored?.isEmpty == true)
 try Data("{}".utf8).write(to: export)
