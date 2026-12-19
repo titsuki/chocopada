@@ -119,6 +119,7 @@ enum Panel: String, Identifiable {
     func restorePads() {
         stop()
         guard hasLesson else { return }
+        if round.hintVisible { round.hideHint() }
         for i in 0...1 {
             let bytes = round.drawings?[i] ?? Data()
             ink[i] = bytes.isEmpty ? PKDrawing() : ((try? PKDrawing(data: bytes)) ?? PKDrawing())
@@ -232,12 +233,18 @@ enum Panel: String, Identifiable {
         note = ""
         changed()
     }
-    func hint() {
-        guard !exam, !round.shown else { return }
-        let cursor = state.keyboard ? min(round.draft.syllables.count, answer.count-1) : round.letter
-        round.hint = true
-        note = "「\(answer[cursor])」を書いてみよう。"
-        changed()
+    var hintCharacter: Character? {
+        guard hasLesson, !exam, !round.shown, round.hintVisible else { return nil }
+        let letters = answer
+        let cursor = state.keyboard ? min(round.draft.syllables.count, letters.count-1) : round.letter
+        return letters[cursor]
+    }
+    func toggleHint() {
+        guard hasLesson, !exam, !round.shown else { return }
+        let firstUse = !round.usedHint
+        round.toggleHint()
+        note = ""
+        if firstUse { changed() }
     }
     func grade(_ i: Int, automatic: Bool = false) {
         guard hasLesson, !checking, !round.shown, !loading, panel == nil, writing != i || state.keyboard else { return }
@@ -295,7 +302,8 @@ enum Panel: String, Identifiable {
     func finish(_ ok: Bool) {
         guard !round.shown else { return }
         stop()
-        let good = ok && !round.hint
+        round.hideHint()
+        let good = ok && !round.usedHint
         let id = round.ref.key
         let length = answer.count
         if ok { round.letter = length }

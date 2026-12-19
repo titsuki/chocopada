@@ -10,19 +10,40 @@ struct StudyDay: Codable {
 }
 
 struct Round: Codable {
+    // Keep the existing scoring flag in backups. A visible hint is temporary.
+    private enum CodingKeys: String, CodingKey {
+        case items, pos, results, letter, usedHint = "hint", shown, ended, draft, active, drawings, drawingWidths
+    }
     var items: [QuestionRef]
     var pos = 0
     var results: [Bool] = []
-    var letter = 0
-    var hint = false
+    var letter = 0 {
+        didSet { if letter != oldValue { hintVisible = false } }
+    }
+    private(set) var usedHint = false
+    private(set) var hintVisible = false
     var shown = false
     var ended = false
-    var draft = ""
+    var draft = "" {
+        didSet {
+            if hintVisible && draft.syllables.count != oldValue.syllables.count { hintVisible = false }
+        }
+    }
     var active = 0
     var drawings: [Data]?
     var drawingWidths: [Double]?
     var score: Int { results.filter { $0 }.count }
     var ref: QuestionRef { items[pos] }
+
+    mutating func toggleHint() {
+        guard !shown else { return }
+        hintVisible.toggle()
+        if hintVisible { usedHint = true }
+    }
+
+    mutating func hideHint() {
+        hintVisible = false
+    }
 }
 
 struct Progress: Codable {

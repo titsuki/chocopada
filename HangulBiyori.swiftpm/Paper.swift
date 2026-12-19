@@ -90,8 +90,8 @@ import PencilKit
             Text("\(index+1)").font(.caption.bold()).foregroundStyle(selected ? .white : Color.secondary)
                 .frame(width:25,height:25).background(selected ? Color.royal : Color.mist, in:Circle())
                 .padding(12).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            if study.round.hint && selected && study.round.letter < study.answer.count {
-                Text(String(study.answer[study.round.letter])).font(.system(size: side*0.76)).foregroundStyle(Color.hair)
+            if selected, let hint = study.hintCharacter {
+                Text(String(hint)).font(.system(size: side*0.76)).foregroundStyle(Color.hair)
             }
             Paper(study:study,index:index,version:study.inkVersion[index],pencilOnly:study.state.pen,side:side)
                 .frame(width:side,height:side)

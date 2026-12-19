@@ -39,6 +39,32 @@ assert(catalog.nextLesson(after: "d/daily/12") == nil)
 assert((1...6).map { catalog.examPool($0).count } == [20,20,50,50,40,40])
 print("OK: audio clips, scoring, exam pools")
 
+var practice = Round(items: catalog.references("d/daily/1"))
+assert(!practice.usedHint && !practice.hintVisible)
+practice.toggleHint()
+assert(practice.usedHint && practice.hintVisible)
+practice.toggleHint()
+assert(practice.usedHint && !practice.hintVisible)
+practice.toggleHint()
+practice.letter += 1
+assert(practice.usedHint && !practice.hintVisible)
+practice.toggleHint()
+practice.draft = "안"
+assert(!practice.hintVisible)
+practice.draft = ""
+assert(!practice.hintVisible)
+practice.toggleHint()
+let hintData = try JSONEncoder().encode(practice)
+let resumed = try JSONDecoder().decode(Round.self, from: hintData)
+assert(resumed.usedHint && !resumed.hintVisible)
+practice.hideHint()
+practice.shown = true
+practice.toggleHint()
+assert(!practice.hintVisible && practice.usedHint)
+let nextQuestion = Round(items: practice.items, pos: 1, results: [false])
+assert(!nextQuestion.usedHint && !nextQuestion.hintVisible)
+print("OK: hint toggle, handwriting and keyboard advance, resume, next question")
+
 let legacy = Data("""
 {"version":1,"current":"d22","sessions":{
  "d22":{"items":[[22,0]],"pos":0,"results":[],"letter":1,"hint":false,"shown":false,

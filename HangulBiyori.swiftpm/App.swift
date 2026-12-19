@@ -105,8 +105,12 @@ struct CardButton: ButtonStyle {
                         Label(study.round.shown ? "答え合わせ" : study.exam ? "級テスト" : "書き取り",systemImage:"pencil.tip").bold()
                         Spacer()
                         if !study.round.shown {
+                            if compact && study.state.keyboard && !study.exam {
+                                hintButton.labelStyle(.iconOnly).frame(width:44, height:44)
+                            }
                             Button {
                                 study.stop()
+                                study.round.hideHint()
                                 if !study.state.keyboard && study.round.draft.isEmpty {
                                     study.round.draft = String(study.answer.prefix(study.round.letter))
                                 }
@@ -196,6 +200,7 @@ struct CardButton: ButtonStyle {
 
     private var message: String {
         if !study.note.isEmpty { return study.note }
+        if let hint = study.hintCharacter { return "「\(hint)」を書いてみよう。" }
         if !study.audioStatus.isEmpty { return study.audioStatus }
         if study.state.keyboard { return "韓国語を入力してください。スペースは省略できます。" }
         if study.exam || study.state.delay == 0 { return "1文字ずつ書いて「判定する」を押してください。" }
@@ -271,7 +276,7 @@ struct CardButton: ButtonStyle {
                     ForEach(letters.indices,id:\.self) { i in
                         let done = i < r.letter
                         let focus = i == cursor && !r.shown
-                        let original = r.shown || done || (r.hint && focus)
+                        let original = r.shown || done || (r.hintVisible && focus)
                         let value = original ? String(letters[i]) : (study.state.keyboard && i < typed.count ? String(typed[i]) : "")
                         Text(value)
                             .font(.system(size:width*0.56,weight:.semibold))
@@ -288,6 +293,14 @@ struct CardButton: ButtonStyle {
         }.frame(height:width+9)
     }
 
+    private var hintButton: some View {
+        let visible = study.round.hintVisible
+        return Button { study.toggleHint() } label: {
+            Label(visible ? "ヒントを隠す" : "ヒント", systemImage: visible ? "lightbulb.fill" : "lightbulb")
+        }
+        .accessibilityValue(visible ? "オン" : "オフ")
+    }
+
     private func tools(horizontal:Bool) -> some View {
         let layout = horizontal ? AnyLayout(HStackLayout(spacing:8)) : AnyLayout(VStackLayout(spacing:10))
         return layout {
@@ -297,7 +310,7 @@ struct CardButton: ButtonStyle {
             }
             Button { study.erase(undo:false) } label: { Label("消す",systemImage:"eraser") }.buttonStyle(CardButton())
             if !study.exam {
-                Button { study.hint() } label: { Label("ヒント",systemImage:"lightbulb") }.buttonStyle(CardButton(yellow:true))
+                hintButton.buttonStyle(CardButton(yellow:true))
             }
         }
     }
