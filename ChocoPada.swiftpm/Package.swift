@@ -9,8 +9,7 @@ let package = Package(
         .iOSApplication(
             name: "ちょこっとパダスギ",
             targets: ["AppModule"],
-            // Stable app identity keeps existing on-device progress and folder bookmarks.
-            bundleIdentifier: "app.hangulbiyori.pencil.local",
+            bundleIdentifier: "app.chocopada.pencil.local",
             displayVersion: "1.0",
             bundleVersion: "1",
             appIcon: .placeholder(icon: .pencil),

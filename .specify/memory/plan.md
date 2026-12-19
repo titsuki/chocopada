@@ -1,7 +1,7 @@
 <!-- speckit-memory:start -->
 # ちょこっとパダスギの実装構成
 
-プロジェクトは `ChocoPada-iPad`、Swiftパッケージは `ChocoPada.swiftpm`。iPad向け、iOS 17以上。Swift tools 5.9、Swift言語モード5、単一の実行ターゲット AppModule。SwiftUIのアプリがメインアクターの Study を所有し、Desk が入力と答え合わせ、Panels が教材・復習・テスト・履歴・設定・結果を扱う。E00005 (ChocoPada.swiftpm/Package.swift)、E00001 (ChocoPada.swiftpm/App.swift)、E00006 (ChocoPada.swiftpm/Panels.swift)、E00015 (ChocoPada.swiftpm/Study.swift)
+プロジェクトは `ChocoPada-iPad`、Swiftパッケージは `ChocoPada.swiftpm`、Bundle ID は `app.chocopada.pencil.local`。iPad向け、iOS 17以上。Swift tools 5.9、Swift言語モード5、単一の実行ターゲット AppModule。SwiftUIのアプリがメインアクターの Study を所有し、Desk が入力と答え合わせ、Panels が教材・復習・テスト・履歴・設定・結果を扱う。E00005 (ChocoPada.swiftpm/Package.swift)、E00001 (ChocoPada.swiftpm/App.swift)、E00006 (ChocoPada.swiftpm/Panels.swift)、E00015 (ChocoPada.swiftpm/Study.swift)
 
 ## 問題集の読み込みと管理
 
