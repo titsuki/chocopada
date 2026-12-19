@@ -18,8 +18,33 @@ enum DriveAction {
     }
 }
 
-enum DriveFile {
-    nonisolated static let name = "HangulBiyori.json"
+struct DriveLink: Codable, Sendable {
+    var bookmark: Data
+    var name: String
+    var anchor: UUID?
+    var file: DriveFile?
+
+    // Links saved before the rename always referred to the original file.
+    // Keep that choice even if the file goes offline or disappears.
+    nonisolated var filename: String { (file ?? .legacy).rawValue }
+}
+
+enum DriveFile: String, Codable, Sendable {
+    case current = "ChocoPada.json"
+    case legacy = "HangulBiyori.json"
+
+    // Only discover the filename when explicitly linking a folder.
+    nonisolated static func select(in folder: URL) throws -> Self {
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+        func contains(_ file: Self) -> Bool {
+            names.contains(file.rawValue) || names.contains(".\(file.rawValue).icloud")
+        }
+        guard contains(.legacy) else { return .current }
+        guard !contains(.current) else {
+            throw AppProblem("新旧2つの保存ファイルがあります。片方を別のフォルダに移してから選び直してください。")
+        }
+        return .legacy
+    }
 
     nonisolated static func read(_ url: URL) throws -> Data? {
         do {

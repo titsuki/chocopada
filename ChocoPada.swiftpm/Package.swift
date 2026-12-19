@@ -3,12 +3,13 @@ import PackageDescription
 import AppleProductTypes
 
 let package = Package(
-    name: "HangulBiyori",
+    name: "ChocoPada",
     platforms: [.iOS("17.0")],
     products: [
         .iOSApplication(
-            name: "ハングル日和",
+            name: "ちょこっとパダスギ",
             targets: ["AppModule"],
+            // Stable app identity keeps existing on-device progress and folder bookmarks.
             bundleIdentifier: "app.hangulbiyori.pencil.local",
             displayVersion: "1.0",
             bundleVersion: "1",

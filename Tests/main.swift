@@ -5,14 +5,14 @@ func rejects(_ operation: () throws -> Void) {
     do { try operation(); fatalError("Expected an error") } catch {}
 }
 
-let resources = URL(fileURLWithPath: "HangulBiyori.swiftpm/Resources")
+let resources = URL(fileURLWithPath: "ChocoPada.swiftpm/Resources")
 let files = try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
 let library = try files.filter { $0.lastPathComponent.hasSuffix(".pack.json") }
     .sorted { $0.path < $1.path }.map(Workbook.read)
 if CommandLine.arguments.contains("--resources-only") {
     let (loaded, warnings) = Files.workbooks()
     assert(warnings.isEmpty && loaded.map(\.id) == library.map(\.id))
-    for name in ["HangulMobile.bin", "HangulAux.bin", "Labels.json", "Seoul.png"] {
+    for name in ["HangulMobile.bin", "HangulAux.bin", "Labels.json", "Seoul.png", "ChocoPada.png"] {
         let resource = resources.appendingPathComponent(name)
         let found = try Files.resource(resource.deletingPathExtension().lastPathComponent, resource.pathExtension)
         assert(FileManager.default.contentsEqual(atPath: found.path, andPath: resource.path))
@@ -197,11 +197,35 @@ print("OK: folder setup, restore, one-sided updates, conflicts and missing file"
 let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
 defer { try? FileManager.default.removeItem(at: folder) }
-let destination = folder.appendingPathComponent(DriveFile.name)
+let selectedFile = try DriveFile.select(in: folder)
+assert(selectedFile == .current && selectedFile.rawValue == "ChocoPada.json")
+let destination = folder.appendingPathComponent(selectedFile.rawValue)
+let legacyURL = folder.appendingPathComponent("HangulBiyori.json")
+let oldLinkData = Data(#"{"bookmark":"AQ==","name":"旧版"}"#.utf8)
+let oldLink = try JSONDecoder().decode(DriveLink.self, from: oldLinkData)
+assert(oldLink.filename == legacyURL.lastPathComponent)
+let link = DriveLink(bookmark: Data([1]), name: "新規", anchor: anchor, file: selectedFile)
+let restoredLink = try JSONDecoder().decode(DriveLink.self, from: encoder.encode(link))
+assert(restoredLink.filename == destination.lastPathComponent && restoredLink.anchor == anchor)
+let placeholder = folder.appendingPathComponent(".HangulBiyori.json.icloud")
+try Data().write(to: placeholder)
+let offlineFile = try DriveFile.select(in: folder)
+assert(offlineFile == .legacy)
+try FileManager.default.removeItem(at: placeholder)
 var snapshot = Progress.initial(library)
 snapshot.revision = anchor
 let oldBytes = try encoder.encode(snapshot)
+try DriveFile.write(oldBytes, to: legacyURL, replacing: nil)
+let reselected = try DriveFile.select(in: folder)
+assert(reselected.rawValue == legacyURL.lastPathComponent)
+let oldRecord = try Progress.decode(DriveFile.read(legacyURL)!, library: library)
+assert(oldRecord.revision == anchor && !FileManager.default.fileExists(atPath: destination.path))
 try DriveFile.write(oldBytes, to: destination, replacing: nil)
+rejects { _ = try DriveFile.select(in: folder) }
+try FileManager.default.removeItem(at: legacyURL)
+let currentFile = try DriveFile.select(in: folder)
+assert(currentFile == .current)
+print("OK: ChocoPada filenames, old bookmarks, legacy files, offline placeholders and ambiguous folders")
 snapshot.revision = remote
 snapshot.history["2026-12-01"] = StudyDay(count: 10, correct: 6)
 let newBytes = try encoder.encode(snapshot)

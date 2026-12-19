@@ -3,18 +3,18 @@ set -eu
 cd "$(dirname "$0")/.."
 test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
-swiftc -frontend -parse HangulBiyori.swiftpm/*.swift
+swiftc -frontend -parse ChocoPada.swiftpm/*.swift
 # Exercise the package build flag without a generated Bundle.module accessor.
-swiftc -swift-version 5 -D SWIFT_PACKAGE HangulBiyori.swiftpm/Workbook.swift HangulBiyori.swiftpm/Progress.swift HangulBiyori.swiftpm/Files.swift HangulBiyori.swiftpm/DriveFile.swift Tests/main.swift -o "$test_dir/test"
-cp -R HangulBiyori.swiftpm/Resources "$test_dir/HangulBiyori_AppModule.bundle"
+swiftc -swift-version 5 -D SWIFT_PACKAGE ChocoPada.swiftpm/Workbook.swift ChocoPada.swiftpm/Progress.swift ChocoPada.swiftpm/Files.swift ChocoPada.swiftpm/DriveFile.swift Tests/main.swift -o "$test_dir/test"
+cp -R ChocoPada.swiftpm/Resources "$test_dir/ChocoPada_AppModule.bundle"
 "$test_dir/test" --resources-only
-mv "$test_dir/HangulBiyori_AppModule.bundle" "$test_dir/Resources"
+mv "$test_dir/ChocoPada_AppModule.bundle" "$test_dir/Resources"
 "$test_dir/test" --resources-only
 "$test_dir/test"
 
 if command -v xcrun >/dev/null && sdk=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null); then
     set --
-    for file in HangulBiyori.swiftpm/*.swift; do
+    for file in ChocoPada.swiftpm/*.swift; do
         [ "${file##*/}" = Package.swift ] || set -- "$@" "$file"
     done
     set -- -typecheck -parse-as-library -module-name AppModule \

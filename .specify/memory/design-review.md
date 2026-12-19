@@ -7,5 +7,5 @@ No reviews were collected. Sample evidence: E00001
 
 ### Evidence references
 
-- E00001: `HangulBiyori.swiftpm/App.swift`
+- E00001: `ChocoPada.swiftpm/App.swift`
 <!-- speckit-memory:end -->

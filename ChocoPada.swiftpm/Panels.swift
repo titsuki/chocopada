@@ -302,7 +302,7 @@ import UniformTypeIdentifiers
                     .font(.footnote).foregroundStyle(.secondary)
             }
             cloud
-            Section("学習データ") {
+            Section {
                 Text("\(study.state.total)問  ・  \(study.state.history.count)日分の記録")
                 Button("ファイルに書き出す") {
                     do { file = BackupFile(try JSONEncoder().encode(study.state)); exporting = true }
@@ -315,9 +315,19 @@ import UniformTypeIdentifiers
                 Text("Safari版は「設定」→「書き出す」で作ったファイルを選んでください。書きかけの手書き線はSafari版から移せません。")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !status.isEmpty { Text(status).font(.callout) }
+            } header: {
+                Text("学習データ")
+            } footer: {
+                VStack(spacing:4) {
+                    BrandLogo(size: 84).accessibilityHidden(true).padding(.bottom, 4)
+                    Text(Brand.name).font(.headline)
+                    Text(Brand.tagline).font(.footnote)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth:.infinity).padding(.top,12)
             }
         }
-        .fileExporter(isPresented:$exporting,document:file,contentType:.json,defaultFilename:"hangul-ipad-\(StudyDay.key())") { result in
+        .fileExporter(isPresented:$exporting,document:file,contentType:.json,defaultFilename:"\(Brand.name)-\(StudyDay.key())") { result in
             switch result {
             case .success: status = "保存しました。"
             case .failure(let error): status = error.localizedDescription
@@ -370,13 +380,13 @@ import UniformTypeIdentifiers
             }
             #endif
             if let drive = study.drive {
-                Label("\(drive.name) / \(DriveFile.name)",systemImage:"folder")
+                Label("\(drive.name) / \(drive.filename)",systemImage:"folder")
             } else if !study.cloudEnabled {
                 Button("iCloud Driveのフォルダを選ぶ") {
                     choosingFolder = true
                     importing = true
                 }.disabled(study.loading || study.syncing)
-                Text("iCloud Driveに専用フォルダを作って選ぶと、学習記録・追加した問題集・設定・筆跡を「\(DriveFile.name)」に自動保存します。更新後は同じフォルダを選んでください。")
+                Text("iCloud Driveで空の専用フォルダを選ぶと、学習記録・追加した問題集・設定・筆跡を「\(DriveFile.current.rawValue)」に自動保存します。旧版から引き継ぐときは、同じフォルダを選ぶと以前のファイルを使えます。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if study.syncEnabled || study.syncing || study.driveWarning != nil {

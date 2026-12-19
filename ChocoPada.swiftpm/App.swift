@@ -10,7 +10,33 @@ extension Color {
     static let pine = Color(red:0.08,green:0.49,blue:0.39)
 }
 
-@main @MainActor struct HangulBiyoriApp: App {
+enum Brand {
+    static let name = "ちょこっとパダスギ"
+    static let nickname = "ちょこパダ"
+    static let wordmark = "ヘッドホンをつけた板チョコと「받아」"
+    static let tagline = "毎日ちょこっと、韓国語を聴いて書く。"
+}
+
+@MainActor struct BrandLogo: View {
+    let size: CGFloat
+    private static let artwork = (try? Files.resource("ChocoPada", "png")).flatMap { UIImage(contentsOfFile: $0.path) }
+
+    var body: some View {
+        Group {
+            if let artwork = Self.artwork {
+                Image(uiImage: artwork).resizable().scaledToFit()
+            } else {
+                Image(systemName: "headphones").foregroundStyle(.pink)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(Color.pink.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
+        .accessibilityLabel(Brand.wordmark)
+    }
+}
+
+@main @MainActor struct ChocoPadaApp: App {
     @StateObject private var study = Study()
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
@@ -72,7 +98,7 @@ struct CardButton: ButtonStyle {
         .sheet(item:$study.panel) { page in
             Panels(study:study, page:page).preferredColorScheme(.light)
         }
-        .alert("ハングル日和",isPresented:Binding(get:{ study.error != nil && study.panel == nil },set:{ if !$0 { study.error = nil } })) {
+        .alert(Brand.name,isPresented:Binding(get:{ study.error != nil && study.panel == nil },set:{ if !$0 { study.error = nil } })) {
             Button("閉じる",role:.cancel) {}
         } message: { Text(study.error ?? "") }
     }
@@ -87,7 +113,7 @@ struct CardButton: ButtonStyle {
             let reserve: CGFloat = compact ? 289 : (short ? 462 : 575)
             let side = max(94,min(338, (w - (narrow ? 70 : 256))/2, h - reserve - (narrow ? 55 : 0)))
             VStack(spacing:short ? 8 : 15) {
-                if !compact { topBar(narrow) }
+                if !compact { topBar(width: w) }
                 HStack(spacing:10) {
                     Button { study.open(study.exam ? .test : .library) } label: {
                         Text(study.title).font(.headline).lineLimit(1)
@@ -215,15 +241,28 @@ struct CardButton: ButtonStyle {
         return i == study.round.pos ? .royal : .hair
     }
 
-    private func topBar(_ narrow: Bool) -> some View {
-        HStack(spacing:narrow ? 12 : 20) {
-            Text("하").font(.title2.bold()).foregroundStyle(.white).frame(width:40,height:40)
-                .background(Color.royal,in:RoundedRectangle(cornerRadius:13)).rotationEffect(.degrees(-7))
-            if !narrow { Text("ハングル日和").font(.title2.bold()) }
-            Spacer()
-            Button { study.open(.library) } label: { Label("問題集",systemImage:"book") }
-            Button { study.open(.test) } label: { Label("級テスト",systemImage:"medal") }
-            Button { study.open(.calendar) } label: { Label("カレンダー",systemImage:"calendar") }
+    @ViewBuilder private var navigationButtons: some View {
+        Button { study.open(.library) } label: { Label("問題集",systemImage:"book") }
+        Button { study.open(.test) } label: { Label("級テスト",systemImage:"medal") }
+        Button { study.open(.calendar) } label: { Label("カレンダー",systemImage:"calendar") }
+    }
+
+    private func topBar(width: CGFloat) -> some View {
+        HStack(spacing:width < 625 ? 12 : 20) {
+            HStack(spacing: 9) {
+                BrandLogo(size: 40)
+                if width >= 625 {
+                    Text(Brand.nickname).font(.headline.bold())
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Brand.name)
+            Spacer(minLength:0)
+            if width < 500 {
+                navigationButtons.labelStyle(.iconOnly).frame(minWidth:36, minHeight:44)
+            } else {
+                navigationButtons
+            }
             Button { study.open(.settings) } label: {
                 Image(systemName:"gearshape").font(.title3).frame(width:38,height:42)
                     .overlay(alignment:.topTrailing) {

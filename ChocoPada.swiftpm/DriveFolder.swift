@@ -1,11 +1,7 @@
 import Foundation
 
 // Keep the device's folder permission separate from exportable study data.
-struct DriveLink: Codable, Sendable {
-    var bookmark: Data
-    var name: String
-    var anchor: UUID?
-
+extension DriveLink {
     static var saved: Self? {
         get {
             guard let data = UserDefaults.standard.data(forKey: "driveLink") else { return nil }
@@ -29,7 +25,15 @@ actor DriveFolder {
             throw AppProblem("保存先のフォルダにアクセスできません。")
         }
         defer { url.stopAccessingSecurityScopedResource() }
-        return DriveLink(bookmark: try url.bookmarkData(options: .minimalBookmark), name: url.lastPathComponent)
+        var failure: NSError?
+        var result: Result<DriveFile, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &failure) { folder in
+            result = Result { try DriveFile.select(in: folder) }
+        }
+        if let failure { throw failure }
+        guard let result else { throw AppProblem("保存先を確認できません。") }
+        return DriveLink(bookmark: try url.bookmarkData(options: .minimalBookmark),
+                         name: url.lastPathComponent, file: try result.get())
     }
 
     private func access<T>(_ link: DriveLink, operation: (URL) throws -> T) throws -> (DriveLink, T) {
@@ -43,7 +47,7 @@ actor DriveFolder {
         var refreshed = link
         if stale { refreshed.bookmark = try folder.bookmarkData(options: .minimalBookmark) }
         refreshed.name = folder.lastPathComponent
-        return (refreshed, try operation(folder.appendingPathComponent(DriveFile.name)))
+        return (refreshed, try operation(folder.appendingPathComponent(link.filename)))
     }
 
     private func checkVersions(_ url: URL) throws {
