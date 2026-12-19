@@ -1,8 +1,9 @@
 // Run from the repository root. No Apple UI frameworks are required.
 import Foundation
 
-func rejects(_ operation: () throws -> Void) {
-    do { try operation(); fatalError("Expected an error") } catch {}
+func rejects(file: StaticString = #file, line: UInt = #line, _ operation: () throws -> Void) {
+    do { try operation() } catch { return }
+    fatalError("Expected an error", file: file, line: line)
 }
 
 let resources = URL(fileURLWithPath: "ChocoPada.swiftpm/Resources")
