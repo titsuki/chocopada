@@ -1,0 +1,4 @@
+interface:
+  display_name: "Release ChocoPada for iPad"
+  short_description: "Prepare and review a ChocoPada iPad app release"
+  default_prompt: "Use $bump-version to prepare the next ChocoPada iPad release for review."
