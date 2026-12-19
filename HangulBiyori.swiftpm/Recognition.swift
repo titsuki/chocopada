@@ -40,7 +40,7 @@ struct InkBitmap: Sendable {
     }
 
     // Area resampling after trimming. The auxiliary model expects opposite polarity.
-    func tensor(auxiliary: Bool) throws -> MLMultiArray {
+    nonisolated func tensor(auxiliary: Bool) throws -> MLMultiArray {
         let side = auxiliary ? 32 : 64
         let pad = auxiliary ? 2 : 0
         let count = side - pad*2

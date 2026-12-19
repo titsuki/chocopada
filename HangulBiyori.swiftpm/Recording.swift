@@ -27,6 +27,7 @@ private final class Track {
 @MainActor final class Recording {
     private var cached: Track?
     private var engine: AVAudioEngine?
+    private var playbackID: UUID?
 
     func clear() {
         stop()
@@ -34,6 +35,7 @@ private final class Track {
     }
 
     func stop() {
+        playbackID = nil
         engine?.stop()
         engine = nil
     }
@@ -70,10 +72,12 @@ private final class Track {
         engine.connect(pitch, to: engine.mainMixerNode, format: format)
         try engine.start()
         self.engine = engine
+        let id = UUID()
+        playbackID = id
         player.scheduleSegment(file, startingFrame: first, frameCount: count, at: nil,
-                               completionCallbackType: .dataPlayedBack) { [weak self, weak engine] _ in
+                               completionCallbackType: .dataPlayedBack) { [weak self] _ in
             Task { @MainActor in
-                if self?.engine === engine { self?.stop() }
+                if self?.playbackID == id { self?.stop() }
             }
         }
         player.play()

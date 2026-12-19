@@ -9,6 +9,17 @@ let resources = URL(fileURLWithPath: "HangulBiyori.swiftpm/Resources")
 let files = try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
 let library = try files.filter { $0.lastPathComponent.hasSuffix(".pack.json") }
     .sorted { $0.path < $1.path }.map(Workbook.read)
+if CommandLine.arguments.contains("--resources-only") {
+    let (loaded, warnings) = Files.workbooks()
+    assert(warnings.isEmpty && loaded.map(\.id) == library.map(\.id))
+    for name in ["HangulMobile.bin", "HangulAux.bin", "Labels.json", "Seoul.png"] {
+        let resource = resources.appendingPathComponent(name)
+        let found = try Files.resource(resource.deletingPathExtension().lastPathComponent, resource.pathExtension)
+        assert(FileManager.default.contentsEqual(atPath: found.path, andPath: resource.path))
+    }
+    print("OK: app resources in", Files.bundle.bundleURL.lastPathComponent)
+    exit(0)
+}
 let catalog = Catalog(bundled: library, progress: Progress.initial(library))
 let clip = Question(id: "coffee", answer: "커피 한 잔 주세요.", prompt: "コーヒーを一杯ください。",
                     original: "커피 1잔 주세요.", start: 0.5, end: 2.8)
