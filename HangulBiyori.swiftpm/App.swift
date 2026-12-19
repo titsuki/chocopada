@@ -1,0 +1,290 @@
+import SwiftUI
+import UIKit
+
+extension Color {
+    static let royal = Color(red:0.13,green:0.39,blue:0.83)
+    static let navy = Color(red:0.10,green:0.20,blue:0.32)
+    static let hair = Color(red:0.81,green:0.87,blue:0.93)
+    static let mist = Color(red:0.94,green:0.97,blue:1)
+    static let paper = Color(red:0.965,green:0.976,blue:0.992)
+    static let pine = Color(red:0.08,green:0.49,blue:0.39)
+}
+
+@main @MainActor struct HangulBiyoriApp: App {
+    @StateObject private var study = Study()
+    @Environment(\.scenePhase) private var phase
+    var body: some Scene {
+        WindowGroup {
+            Desk(study:study)
+                .preferredColorScheme(.light)
+                .tint(Color.royal)
+                .task { await study.boot() }
+                .onChange(of: phase) { _, phase in
+                    if phase == .active {
+                        if study.cloudEnabled { Task { await study.sync() } }
+                    } else {
+                        study.stop()
+                        study.persist()
+                    }
+                }
+        }
+    }
+}
+
+struct CardButton: ButtonStyle {
+    var filled = false
+    var yellow = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size:16, weight:.semibold, design:.rounded))
+            .lineLimit(1).minimumScaleFactor(0.65)
+            .foregroundStyle(filled ? Color.white : (yellow ? Color.brown : Color.navy))
+            .padding(.horizontal,12).frame(maxWidth:.infinity,minHeight:44)
+            .background(filled ? Color.royal : (yellow ? Color.yellow.opacity(0.16) : Color.white), in:RoundedRectangle(cornerRadius:13))
+            .overlay(RoundedRectangle(cornerRadius:13).stroke(filled ? Color.clear : (yellow ? Color.orange.opacity(0.55) : Color.hair)))
+            .shadow(color:Color.navy.opacity(0.10),radius:0,y:2)
+            .opacity(configuration.isPressed ? 0.65 : 1)
+    }
+}
+
+@MainActor struct Desk: View {
+    @ObservedObject var study: Study
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        GeometryReader { space in
+            let short = space.size.height < 840
+            let narrow = space.size.width < 625
+            let compact = space.size.height < (narrow ? 655 : 570)
+            let w = min(space.size.width,1024)
+            let h = space.size.height
+            let reserve: CGFloat = compact ? 289 : (short ? 462 : 575)
+            let side = max(94,min(338, (w - (narrow ? 70 : 256))/2, h - reserve - (narrow ? 55 : 0)))
+            VStack(spacing:short ? 8 : 15) {
+                if !compact { topBar(narrow) }
+                HStack(spacing:10) {
+                    Button { study.open(study.exam ? .test : .library) } label: {
+                        Text(study.title).font(.headline).lineLimit(1)
+                        Image(systemName:"chevron.down").font(.caption.bold())
+                    }
+                    Spacer()
+                    if !narrow && study.round.items.count <= 12 {
+                        ForEach(study.round.items.indices,id:\.self) { i in
+                            Capsule().fill(marker(i)).frame(width:15,height:7)
+                        }
+                    }
+                    Text("\(study.round.pos+1) / \(study.round.items.count)").monospacedDigit().bold()
+                }
+                .frame(height:30)
+                header(height: compact ? 60 : short ? 106 : 142, narrow:narrow || compact)
+                VStack(spacing: short ? 7 : 12) {
+                    HStack {
+                        Label(study.round.shown ? "答え合わせ" : study.exam ? "級テスト" : "書き取り",systemImage:"pencil.tip").bold()
+                        Spacer()
+                        if !study.round.shown {
+                            Button {
+                                study.stop()
+                                if !study.state.keyboard && study.round.draft.isEmpty {
+                                    study.round.draft = String(study.answer.prefix(study.round.letter))
+                                }
+                                study.state.keyboard.toggle()
+                                typing = study.state.keyboard
+                                study.changed()
+                            } label: {
+                                Label(study.state.keyboard ? "手書き" : "キーボード",
+                                      systemImage:study.state.keyboard ? "pencil" : "keyboard")
+                            }
+                        }
+                    }.frame(height:30)
+                    if !compact || !study.state.keyboard { tiles(short || narrow) }
+                    if study.round.shown {
+                        result
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    } else {
+                        Text(message).font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(2).minimumScaleFactor(0.72)
+                            .frame(height:compact ? 22 : 34)
+                        if study.state.keyboard {
+                            TextField("한국어",text:Binding(get:{ study.round.draft },set:{
+                                study.round.draft = $0
+                                study.changed(immediate:false)
+                            }))
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .textFieldStyle(.roundedBorder).font(.title2).multilineTextAlignment(.center)
+                            .focused($typing).submitLabel(.done)
+                            .onSubmit { typing = false; study.grade(0) }
+                            if !compact { tools(horizontal:true) }
+                        } else {
+                            HStack(spacing:16) {
+                                InkSquare(study:study,index:0,side:side)
+                                InkSquare(study:study,index:1,side:side)
+                                if !narrow { tools(horizontal:false).frame(width:135) }
+                            }
+                            if narrow { tools(horizontal:true) }
+                        }
+                    }
+                    HStack {
+                        Button(study.round.shown ? "もう一度聞く" : study.exam ? "パスする" : "答えを見る") {
+                            typing = false
+                            if study.round.shown { study.listen() } else { study.finish(false) }
+                        }
+                        .disabled(study.checking)
+                        Spacer()
+                        Button(actionLabel) {
+                            typing = false
+                            if study.round.shown { study.next() } else { study.grade(study.round.active) }
+                        }
+                        .buttonStyle(CardButton(filled:true))
+                        .disabled(study.loading || study.checking)
+                        .frame(width:min(292,w*0.40))
+                    }.frame(height:48)
+                }
+                .padding(.horizontal,narrow ? 12 : 26)
+                .padding(.vertical,short ? 9 : 17)
+                .background(.white,in:RoundedRectangle(cornerRadius:24))
+                .overlay(RoundedRectangle(cornerRadius:24).stroke(Color.hair))
+                .shadow(color:.navy.opacity(0.05),radius:10,y:5)
+                if !compact {
+                    HStack {
+                        Label(study.saved ? (study.cloudEnabled ? study.cloudText : "このiPadに保存") : "保存に失敗しました",
+                              systemImage:study.saved ? "checkmark.circle" : "exclamationmark.triangle")
+                            .lineLimit(1).foregroundStyle(study.saved ? Color.pine : Color.red)
+                        Spacer()
+                        Button { study.open(.calendar) } label: {
+                            Label("\(study.state.streak)日連続", systemImage:"flame.fill").foregroundStyle(.orange)
+                        }
+                    }.font(.footnote).frame(height:21)
+                }
+            }
+            .foregroundStyle(Color.navy)
+            .padding(.horizontal,narrow ? 12 : 24)
+            .frame(width:w)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .background(Color.paper.ignoresSafeArea())
+        }
+        .sheet(item:$study.panel) { page in
+            Panels(study:study, page:page).preferredColorScheme(.light)
+        }
+        .alert("ハングル日和",isPresented:Binding(get:{ study.error != nil && study.panel == nil },set:{ if !$0 { study.error = nil } })) {
+            Button("閉じる",role:.cancel) {}
+        } message: { Text(study.error ?? "") }
+    }
+
+    private var actionLabel: String {
+        if study.loading { return "準備中…" }
+        if study.checking { return "判定中…" }
+        if !study.round.shown { return "判定する" }
+        return study.round.pos+1 == study.round.items.count ? "結果を見る" : "次の問題"
+    }
+
+    private var message: String {
+        if !study.note.isEmpty { return study.note }
+        if study.state.keyboard { return "韓国語を入力してください。スペースは省略できます。" }
+        if study.exam || study.state.delay == 0 { return "1文字ずつ書いて「判定する」を押してください。" }
+        return "左右のマスに交互に、1文字ずつ書いてください。"
+    }
+
+    private func marker(_ i: Int) -> Color {
+        if i < study.round.results.count { return study.round.results[i] ? .pine : .orange }
+        return i == study.round.pos ? .royal : .hair
+    }
+
+    private func topBar(_ narrow: Bool) -> some View {
+        HStack(spacing:narrow ? 12 : 20) {
+            Text("하").font(.title2.bold()).foregroundStyle(.white).frame(width:40,height:40)
+                .background(Color.royal,in:RoundedRectangle(cornerRadius:13)).rotationEffect(.degrees(-7))
+            if !narrow { Text("ハングル日和").font(.title2.bold()) }
+            Spacer()
+            Button { study.open(.library) } label: { Label("問題集",systemImage:"book") }
+            Button { study.open(.test) } label: { Label("級テスト",systemImage:"medal") }
+            Button { study.open(.calendar) } label: { Label("カレンダー",systemImage:"calendar") }
+            Button { study.open(.settings) } label: {
+                Image(systemName:"gearshape").font(.title3).frame(width:38,height:42)
+                    .overlay(alignment:.topTrailing) {
+                        if study.conflict != nil { Circle().fill(.orange).frame(width:10,height:10) }
+                    }
+            }.accessibilityLabel("設定")
+        }
+        .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
+        .frame(height:48)
+    }
+
+    private static let illustration: UIImage? = (try? Files.resource("Seoul","png")).flatMap { UIImage(contentsOfFile:$0.path) }
+
+    private func header(height:CGFloat,narrow:Bool) -> some View {
+        ZStack(alignment:.trailing) {
+            Color(red:0.88,green:0.955,blue:1)
+            if !narrow, let image = Self.illustration {
+                Image(uiImage:image).resizable().scaledToFit().frame(height:height)
+            }
+            HStack(spacing:14) {
+                Button { study.listen() } label: {
+                    Image(systemName:"speaker.wave.2.fill")
+                        .font(.title2).foregroundStyle(.white).frame(width:narrow ? 46 : 64,height:narrow ? 46 : 64)
+                        .background(Color.royal,in:Circle())
+                }.accessibilityLabel("韓国語を聞く")
+                VStack(alignment:.leading,spacing:4) {
+                    Text(study.question[1]).font(narrow ? .headline : .title3.bold())
+                        .lineLimit(2).minimumScaleFactor(0.65)
+                    Button { study.listen(slow:true) } label: {
+                        Label("ゆっくり",systemImage:"tortoise").font(.subheadline.bold()).foregroundStyle(Color.royal)
+                    }
+                }
+                Spacer(minLength:0)
+            }.padding(.leading,narrow ? 10 : 24).padding(.trailing,narrow ? 8 : height*2.08)
+        }.frame(height:height).clipShape(RoundedRectangle(cornerRadius:21))
+    }
+
+    private func tiles(_ small: Bool) -> some View {
+        let r = study.round
+        let letters = study.answer
+        let typed = r.draft.syllables
+        let cursor = study.state.keyboard ? typed.count : r.letter
+        let width: CGFloat = small || letters.count > 12 ? 35 : 49
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack(spacing:5) {
+                    ForEach(letters.indices,id:\.self) { i in
+                        let done = i < r.letter
+                        let focus = i == cursor && !r.shown
+                        let original = r.shown || done || (r.hint && focus)
+                        let value = original ? String(letters[i]) : (study.state.keyboard && i < typed.count ? String(typed[i]) : "")
+                        Text(value)
+                            .font(.system(size:width*0.56,weight:.semibold))
+                            .foregroundStyle(done ? Color.pine : Color.navy)
+                            .frame(width:width,height:width+4)
+                            .background(done ? Color.green.opacity(0.10) : (focus ? Color.mist : Color.paper),in:RoundedRectangle(cornerRadius:10))
+                            .overlay(RoundedRectangle(cornerRadius:10).stroke(focus ? Color.royal : Color.hair,lineWidth:focus ? 2 : 1))
+                            .id(i)
+                    }
+                }.padding(2)
+            }.scrollBounceBehavior(.basedOnSize)
+                .frame(maxWidth:CGFloat(letters.count)*(width+5)+2)
+                .onChange(of:cursor,initial:true) { _,v in proxy.scrollTo(min(v,letters.count-1),anchor:.center) }
+        }.frame(height:width+9)
+    }
+
+    private func tools(horizontal:Bool) -> some View {
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing:8)) : AnyLayout(VStackLayout(spacing:10))
+        return layout {
+            if !study.state.keyboard {
+                Button { study.erase(undo:true) } label: { Label("一画戻す",systemImage:"arrow.uturn.backward") }
+                    .buttonStyle(CardButton())
+            }
+            Button { study.erase(undo:false) } label: { Label("消す",systemImage:"eraser") }.buttonStyle(CardButton())
+            if !study.exam {
+                Button { study.hint() } label: { Label("ヒント",systemImage:"lightbulb") }.buttonStyle(CardButton(yellow:true))
+            }
+        }
+    }
+
+    private var result: some View {
+        let ok = study.round.results.last == true
+        return VStack(spacing:10) {
+            Image(systemName:ok ? "checkmark.seal.fill" : "bookmark.fill")
+                .foregroundStyle(ok ? Color.pine : Color.orange).font(.largeTitle)
+            Text(ok ? "正解！" : "復習リストに追加しました").font(.title3.bold())
+            Text(study.question[0]).font(.title.bold()).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.55)
+        }
+    }
+}
