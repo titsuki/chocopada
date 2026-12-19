@@ -31,6 +31,14 @@ enum Panel: String, Identifiable {
     #else
     @Published var cloudEnabled = false
     #endif
+    @Published var drive = DriveLink.saved {
+        didSet { DriveLink.saved = drive }
+    }
+    @Published var driveWarning: String?
+    var syncNeedsAttention: Bool { conflict != nil || driveWarning != nil }
+    let driveFolder = DriveFolder()
+    var driveConflictBytes: Data?
+    var syncEnabled: Bool { drive != nil || cloudEnabled }
     var cloudTask: Task<Void,Never>?
     var resyncNeeded = false
     var cloudChoiceID: UUID?
@@ -71,6 +79,9 @@ enum Panel: String, Identifiable {
         catalog = Catalog(bundled: library, progress: initial)
         state = initial
         error = warning
+        // A reset or unreadable local store cannot be a descendant of the
+        // last shared revision. Do not let the first new edit replace it.
+        if initial.revision == nil { drive?.anchor = nil }
         restorePads()
     }
     func boot() async {
@@ -79,7 +90,7 @@ enum Panel: String, Identifiable {
         do { try await reader.prepare() }
         catch { self.error = "認識モデルを開けません。\(error.localizedDescription)"; state.keyboard = true }
         loading = false
-        if cloudEnabled { await sync() }
+        if syncEnabled { await sync() }
         if hasLesson && state.auto && !round.shown && panel == nil && !speaker.isSpeaking && playback == nil { listen() }
     }
     func persist() {

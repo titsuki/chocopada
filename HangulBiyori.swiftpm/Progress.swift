@@ -179,7 +179,7 @@ struct Progress: Codable {
         version = 2
     }
 
-    static let maxBytes = 32 * 1024 * 1024
+    nonisolated static let maxBytes = 32 * 1024 * 1024
 
     static func decode(_ data: Data, library: [Workbook]) throws -> Progress {
         let invalid = AppProblem("保存ファイルが不正か、別のバージョンです。")

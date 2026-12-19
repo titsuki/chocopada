@@ -6,7 +6,8 @@ import CloudKit
 // The default build has no CloudKit entitlement. It never opens a container.
 extension Study {
     func scheduleSync() {
-        guard cloudEnabled, conflict == nil else { return }
+        guard syncEnabled, conflict == nil else { return }
+        if drive != nil { cloudText = "フォルダへの保存待ち" }
         if syncing {
             resyncNeeded = true
             return
@@ -19,6 +20,7 @@ extension Study {
     }
 
     func setCloud(_ enabled: Bool) {
+        guard drive == nil else { return }
         cloudEnabled = enabled
         UserDefaults.standard.set(enabled,forKey: "cloudEnabled")
         cloudTask?.cancel()
@@ -28,6 +30,10 @@ extension Study {
     }
 
     func sync(preferLocal: Bool = false) async {
+        if drive != nil {
+            await syncDrive(choice: preferLocal ? .upload : nil)
+            return
+        }
         #if CLOUD_SYNC
         guard cloudEnabled, !syncing, !loading else { return }
         guard writing == nil, !checking else { scheduleSync(); return }
@@ -114,6 +120,10 @@ extension Study {
     }
 
     func useRemote() {
+        if drive != nil {
+            Task { await syncDrive(choice: .download) }
+            return
+        }
         guard let remote = conflict, let version = remote.revision else { return }
         do {
             try replace(with: remote,imported: false)

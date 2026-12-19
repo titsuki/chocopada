@@ -5,7 +5,7 @@ test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 swiftc -frontend -parse HangulBiyori.swiftpm/*.swift
 # Exercise the package build flag without a generated Bundle.module accessor.
-swiftc -swift-version 5 -D SWIFT_PACKAGE HangulBiyori.swiftpm/Workbook.swift HangulBiyori.swiftpm/Progress.swift HangulBiyori.swiftpm/Files.swift Tests/main.swift -o "$test_dir/test"
+swiftc -swift-version 5 -D SWIFT_PACKAGE HangulBiyori.swiftpm/Workbook.swift HangulBiyori.swiftpm/Progress.swift HangulBiyori.swiftpm/Files.swift HangulBiyori.swiftpm/DriveFile.swift Tests/main.swift -o "$test_dir/test"
 cp -R HangulBiyori.swiftpm/Resources "$test_dir/HangulBiyori_AppModule.bundle"
 "$test_dir/test" --resources-only
 mv "$test_dir/HangulBiyori_AppModule.bundle" "$test_dir/Resources"

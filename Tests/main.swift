@@ -176,3 +176,43 @@ assert(user.current.isEmpty && user.authored?.isEmpty == true)
 try Data("{}".utf8).write(to: export)
 rejects { _ = try Workbook.read(export) }
 print("OK: editor, workbook file round trip, removal, malformed JSON")
+
+let anchor = UUID(), local = UUID(), remote = UUID()
+func checkSync(_ from: UUID?, _ to: UUID?, since base: UUID?, creating: Bool = false, expect: DriveAction) throws {
+    let result = try DriveAction.decide(local: from, remote: to, anchor: base, creating: creating)
+    assert(result == expect)
+}
+try checkSync(nil, nil, since: nil, creating: true, expect: .upload)
+try checkSync(local, nil, since: nil, creating: true, expect: .upload)
+try checkSync(nil, remote, since: nil, creating: true, expect: .download)
+try checkSync(local, remote, since: nil, creating: true, expect: .conflict)
+try checkSync(anchor, remote, since: anchor, expect: .download)
+try checkSync(local, anchor, since: anchor, expect: .upload)
+try checkSync(local, local, since: anchor, expect: .unchanged)
+try checkSync(local, remote, since: anchor, expect: .conflict)
+rejects { _ = try DriveAction.decide(local: local, remote: nil, anchor: anchor, creating: false) }
+rejects { _ = try DriveAction.decide(local: local, remote: nil, anchor: nil, creating: false) }
+print("OK: folder setup, restore, one-sided updates, conflicts and missing file")
+
+let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+defer { try? FileManager.default.removeItem(at: folder) }
+let destination = folder.appendingPathComponent(DriveFile.name)
+var snapshot = Progress.initial(library)
+snapshot.revision = anchor
+let oldBytes = try encoder.encode(snapshot)
+try DriveFile.write(oldBytes, to: destination, replacing: nil)
+snapshot.revision = remote
+snapshot.history["2026-12-01"] = StudyDay(count: 10, correct: 6)
+let newBytes = try encoder.encode(snapshot)
+rejects { try DriveFile.write(newBytes, to: destination, replacing: nil) }
+try DriveFile.write(newBytes, to: destination, replacing: oldBytes)
+rejects { try DriveFile.write(oldBytes, to: destination, replacing: oldBytes) }
+let fromFolder = try Progress.decode(DriveFile.read(destination)!, library: library)
+assert(fromFolder.total == 10 && fromFolder.revision == remote)
+try FileManager.default.removeItem(at: destination)
+rejects { try DriveFile.write(oldBytes, to: destination, replacing: newBytes) }
+assert(!FileManager.default.fileExists(atPath: destination.path))
+try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: export)
+rejects { _ = try DriveFile.read(destination) }
+print("OK: folder round trip, stale writes, file removal and symlink protection")

@@ -270,6 +270,8 @@ import UniformTypeIdentifiers
     @ObservedObject var study: Study
     @State private var file: BackupFile?
     @State private var importing = false
+    @State private var choosingFolder = false
+    @State private var confirmDisconnect = false
     @State private var exporting = false
     @State private var pending: Progress?
     @State private var confirmImport = false
@@ -306,7 +308,7 @@ import UniformTypeIdentifiers
                     do { file = BackupFile(try JSONEncoder().encode(study.state)); exporting = true }
                     catch { status = error.localizedDescription }
                 }
-                Button("JSONを読み込む") { importing = true }
+                Button("JSONを読み込む") { choosingFolder = false; importing = true }
                 if FileManager.default.fileExists(atPath:previous.path) {
                     Button("前回入れ替える前の記録を復元") { read(previous) }
                 }
@@ -321,8 +323,10 @@ import UniformTypeIdentifiers
             case .failure(let error): status = error.localizedDescription
             }
         }
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.json]) { result in
+        .fileImporter(isPresented:$importing,allowedContentTypes:choosingFolder ? [.folder] : [.json]) { result in
             switch result {
+            case .success(let url) where choosingFolder:
+                Task { await study.syncDrive(selecting: url) }
             case .success(let url):
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -340,7 +344,7 @@ import UniformTypeIdentifiers
             }
             Button("キャンセル",role:.cancel) {}
         } message: {
-            Text("現在の\(study.state.total)問分の記録を、選んだ\(pending?.total ?? 0)問分に入れ替えます。追加した問題集と設定も入れ替わります。同期中の場合はiCloudにも反映されます。")
+            Text("現在の\(study.state.total)問分の記録を、選んだ\(pending?.total ?? 0)問分に入れ替えます。追加した問題集と設定も入れ替わります。同期が有効な場合は保存先にも反映されます。")
         }
     }
     private func read(_ url: URL) {
@@ -349,32 +353,62 @@ import UniformTypeIdentifiers
             confirmImport = true
         } catch { status = "読み込めませんでした。\(error.localizedDescription)" }
     }
-    @ViewBuilder private var cloud: some View {
+    private func summary(_ progress: Progress) -> String {
+        let date = progress.modified?.formatted(date: .numeric, time: .shortened) ?? "更新日時なし"
+        return "\(progress.total)問  ・  \(date)"
+    }
+
+    private var cloud: some View {
         Section("保存先") {
+            Label("このiPadに自動保存",systemImage:"ipad")
             #if CLOUD_SYNC
-            Toggle("iCloudと同期",isOn:Binding(get:{ study.cloudEnabled },set:{ study.setCloud($0) }))
-                .disabled(study.syncing)
-            Text(study.cloudText).font(.footnote)
-            if study.cloudEnabled {
+            if study.drive == nil {
+                Toggle("iCloudと同期",isOn:Binding(get:{ study.cloudEnabled },set:{ study.setCloud($0) }))
+                    .disabled(study.syncing)
+                Text("オンにすると、このiPadで利用中のiCloudへ学習記録、追加した問題集、自作問題、設定、書きかけの筆跡を保存します。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            #endif
+            if let drive = study.drive {
+                Label("\(drive.name) / \(DriveFile.name)",systemImage:"folder")
+            } else if !study.cloudEnabled {
+                Button("iCloud Driveのフォルダを選ぶ") {
+                    choosingFolder = true
+                    importing = true
+                }.disabled(study.loading || study.syncing)
+                Text("iCloud Driveに専用フォルダを作って選ぶと、学習記録・追加した問題集・設定・筆跡を「\(DriveFile.name)」に自動保存します。更新後は同じフォルダを選んでください。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if study.syncEnabled || study.syncing || study.driveWarning != nil {
+                Text(study.cloudText).font(.callout)
+            }
+            if let warning = study.driveWarning {
+                Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+            }
+            if study.syncEnabled {
                 if let incoming = study.conflict {
-                    Text("両方の端末で記録が更新されました。このiPadは\(study.state.total)問、iCloudは\(incoming.total)問です。")
+                    let source = study.drive == nil ? "iCloud" : "フォルダ"
+                    Text("このiPadと\(source)に異なる記録があります。")
+                    LabeledContent("このiPad",value:summary(study.state))
+                    LabeledContent(source,value:summary(incoming))
                     Button("残す記録を選ぶ") { chooseCloud = true }.disabled(study.syncing)
                         .confirmationDialog("一方の記録を両方に反映します。先にファイルに書き出すこともできます。",isPresented:$chooseCloud,titleVisibility:.visible) {
                             Button("このiPadの記録を残す",role:.destructive) { Task { await study.sync(preferLocal:true) } }
-                            Button("iCloudの記録を残す",role:.destructive) { study.useRemote() }
+                            Button("\(source)の記録を残す",role:.destructive) { study.useRemote() }
                             Button("キャンセル",role:.cancel) {}
                         }
                 } else {
-                    Button("今すぐ同期") { Task { await study.sync() } }.disabled(study.syncing)
+                    Button("今すぐ同期") { Task { await study.sync() } }.disabled(study.loading || study.syncing)
                 }
             }
-            Text("オンにすると、このiPadで利用中のiCloudへ学習記録、追加した問題集、自作問題、設定、書きかけの筆跡を保存します。")
-                .font(.footnote).foregroundStyle(.secondary)
-            #else
-            Label("このiPadに自動保存",systemImage:"ipad")
-            Text("この版では「ファイルに書き出す」でiCloud Driveにバックアップできます。自動同期はXcodeのiCloud版で使えます。")
-                .font(.footnote).foregroundStyle(.secondary)
-            #endif
+            if study.drive != nil {
+                Button("フォルダの連携を解除",role:.destructive) { confirmDisconnect = true }
+                    .disabled(study.syncing)
+                    .confirmationDialog("このiPadとフォルダの記録は両方とも残ります。",isPresented:$confirmDisconnect,titleVisibility:.visible) {
+                        Button("連携を解除",role:.destructive) { study.disconnectDrive() }
+                        Button("キャンセル",role:.cancel) {}
+                    }
+            }
         }
     }
 }

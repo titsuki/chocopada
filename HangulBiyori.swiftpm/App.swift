@@ -21,10 +21,13 @@ extension Color {
                 .task { await study.boot() }
                 .onChange(of: phase) { _, phase in
                     if phase == .active {
-                        if study.cloudEnabled { Task { await study.sync() } }
+                        if study.syncEnabled { Task { await study.sync() } }
                     } else {
                         study.stop()
                         study.persist()
+                        if phase == .background, study.drive != nil {
+                            Task { await study.sync() }
+                        }
                     }
                 }
         }
@@ -173,9 +176,9 @@ struct CardButton: ButtonStyle {
                 .shadow(color:.navy.opacity(0.05),radius:10,y:5)
                 if !compact {
                     HStack {
-                        Label(study.saved ? (study.cloudEnabled ? study.cloudText : "このiPadに保存") : "保存に失敗しました",
-                              systemImage:study.saved ? "checkmark.circle" : "exclamationmark.triangle")
-                            .lineLimit(1).foregroundStyle(study.saved ? Color.pine : Color.red)
+                        Label(study.saved ? (study.syncEnabled || study.syncNeedsAttention ? study.cloudText : "このiPadに保存") : "保存に失敗しました",
+                              systemImage:study.saved && !study.syncNeedsAttention ? "checkmark.circle" : "exclamationmark.triangle")
+                            .lineLimit(1).foregroundStyle(study.saved ? (study.syncNeedsAttention ? Color.orange : Color.pine) : Color.red)
                         Spacer()
                         Button { study.open(.calendar) } label: {
                             Label("\(study.state.streak)日連続", systemImage:"flame.fill").foregroundStyle(.orange)
@@ -224,7 +227,7 @@ struct CardButton: ButtonStyle {
             Button { study.open(.settings) } label: {
                 Image(systemName:"gearshape").font(.title3).frame(width:38,height:42)
                     .overlay(alignment:.topTrailing) {
-                        if study.conflict != nil { Circle().fill(.orange).frame(width:10,height:10) }
+                        if study.syncNeedsAttention { Circle().fill(.orange).frame(width:10,height:10) }
                     }
             }.accessibilityLabel("設定")
         }
