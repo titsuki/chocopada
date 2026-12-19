@@ -14,6 +14,7 @@
         + Before you start studying, import the backup or reconnect your original iCloud Drive folder. [42a71d6] [5cf37ec]
 + Fixes:
     + If your records cannot be opened at startup, ChocoPada pauses saving and syncing. You can retry, recover a previous copy, or choose an external backup. [e86fd5b]
+    + ChocoPada checks the file type and size each time it reads your records, even if a file at the same path has been replaced by a symbolic link. [edb08de]
 
 ## Compatibility
 

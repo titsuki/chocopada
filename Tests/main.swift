@@ -1,8 +1,9 @@
 // Run from the repository root. No Apple UI frameworks are required.
 import Foundation
 
-func rejects(_ operation: () throws -> Void) {
-    do { try operation(); fatalError("Expected an error") } catch {}
+func rejects(file: StaticString = #file, line: UInt = #line, _ operation: () throws -> Void) {
+    do { try operation() } catch { return }
+    fatalError("Expected an error", file: file, line: line)
 }
 
 let resources = URL(fileURLWithPath: "ChocoPada.swiftpm/Resources")
@@ -452,7 +453,13 @@ try corrupt.write(to: store.file)
 let failedLaunch = launch().recovery!
 assert(failedLaunch.candidate?.record.total == 10 && !failedLaunch.retryOnly)
 assert(bytes(failedLaunch.original!) == corrupt && bytes(store.previous) == newBytes)
-assert(launch().recovery?.original == failedLaunch.original && bytes(store.file) == corrupt)
+// Directory enumeration may return a relative URL or a different /var alias on macOS.
+let preserved = failedLaunch.original!
+let retried = launch().recovery!
+assert(retried.original?.resolvingSymlinksInPath().path == preserved.resolvingSymlinksInPath().path)
+let copies = try fm.contentsOfDirectory(atPath: preserved.deletingLastPathComponent().path)
+assert(copies == [preserved.lastPathComponent])
+assert(bytes(preserved) == corrupt && bytes(store.file) == corrupt)
 try Data().write(to: store.previous)
 assert(launch().recovery?.candidate == nil && bytes(store.previous) == Data())
 try fm.removeItem(at: store.previous)

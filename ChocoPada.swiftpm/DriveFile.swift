@@ -48,9 +48,11 @@ enum DriveFile: String, Codable, Sendable {
 
     nonisolated static func read(_ url: URL) throws -> Data? {
         do {
-            let attributes = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
-            guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
-                  let count = attributes.fileSize else {
+            // A coordinated URL can outlive the file. URL resource values may still
+            // describe a regular file after it has been replaced by a symlink.
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  let count = (attributes[.size] as? NSNumber)?.intValue else {
                 throw CocoaError(.fileReadUnknown)
             }
             try Progress.checkSize(count, operation: "読み込み", reading: true)
