@@ -27,7 +27,7 @@ Paper が PencilKit の筆跡と幅を渡す。手書きの自動判定は初期
 ### 学習記録の版と互換性
 
 - 問題集の形式とは独立に、`Progress.currentVersion` は2.0.0。旧整数の1と2を読み込み、保存時に同梱教材の版や追加教材の版も X.Y.Z 形式に統一する。レッスンキーは `d/問題集ID/レッスンID`、QuestionRef は末尾に問題IDを追加した文字列。Round は出題順、位置、解答状況と筆跡を保持する。版1の配列位置は先頭12件を日常、次の10件をテーマ別、残りを自作に変換し、現在位置・学習回・最高点・復習を移行する。E00012 (ChocoPada.swiftpm/Progress.swift)、E00020 (ChocoPada.swiftpm/Workbook.swift)
-- install は同一IDの同版・旧版を拒否する。reconcile は参照が消えた復習項目を除去し、途中の学習回は参照先と解答、通常レッスンはさらにID順を検査する。端末に追加した版がない同梱教材では起動時の版番号変更で該当する回とレッスン最高点を無効化する。現在の回が消えれば利用可能なレッスンを開き、空なら教材追加画面への導線を示す。E00012 (ChocoPada.swiftpm/Progress.swift)、E00001 (ChocoPada.swiftpm/App.swift)
+- install は同一IDの同版・旧版を拒否する。reconcile は参照が消えた復習項目を除去し、途中の学習回は参照先と解答、通常レッスンはさらにID順を検査する。同梱版の版番号が変わると、端末追加版が優先される教材を除き、保存した bundleAnswers（初版は BundleAnswers-1.0.0.json も参照）を使って同じ判定を行う。旧版の内容を確認できない場合は該当する回とレッスン最高点を無効化する。現在の回が消えれば利用可能なレッスンを開き、空なら教材追加画面への導線を示す。E00012 (ChocoPada.swiftpm/Progress.swift)、E00001 (ChocoPada.swiftpm/App.swift)
 
 ### 保存と復旧
 

@@ -47,11 +47,46 @@ struct Round: Codable {
 }
 
 struct Progress: Codable {
+    private struct Answer: Codable, Equatable {
+        let id: String
+        let answer: String
+
+        init(_ question: Question) {
+            id = question.id
+            answer = question.answer
+        }
+    }
+    private typealias LessonAnswers = [String:[Answer]]
+
+    // The original books shipped before backups stored answers. Keep their
+    // reference data in the app so existing backups don't grow on migration.
+    private static let initialVersion = SemanticVersion(1, 0, 0)
+    private static let initialAnswers: LessonAnswers = (try? Files.json("BundleAnswers-1.0.0")) ?? [:]
+
+    private static func answers(in packs: [Workbook], omittingInitial: Bool = false) -> LessonAnswers {
+        var result = LessonAnswers()
+        for pack in packs {
+            for lesson in pack.lessons {
+                let key = pack.key(for: lesson)
+                let items = lesson.items.map(Answer.init)
+                if omittingInitial && pack.version == initialVersion && initialAnswers[key] == items { continue }
+                result[key] = items
+            }
+        }
+        return result
+    }
+
+    private mutating func rememberBundleAnswers(_ bundled: [Workbook]) {
+        let saved = Self.answers(in: bundled, omittingInitial: true)
+        bundleAnswers = saved.isEmpty ? nil : saved
+    }
+
     static let currentVersion = SemanticVersion(2, 0, 0)
     private(set) var version = currentVersion
     var installed: [Workbook]?
     var hidden: Set<String>?
     var bundleVersions: [String:SemanticVersion]?
+    private var bundleAnswers: LessonAnswers?
     var current = ""
     var sessions: [String:Round] = [:]
     var history: [String:StudyDay] = [:]
@@ -91,8 +126,8 @@ struct Progress: Codable {
 
     mutating func install(_ pack: Workbook, bundled: [Workbook]) throws {
         try pack.validate()
-        let old = Catalog(bundled: bundled, progress: self)
-        if let current = old.packs.first(where: { $0.id == pack.id }), current.version >= pack.version {
+        let current = Catalog(bundled: bundled, progress: self).packs.first { $0.id == pack.id }
+        if let current, current.version >= pack.version {
             throw AppProblem("同じIDの問題集が登録済みです。更新には現在のバージョン \(current.version) より新しい版を選んでください。")
         }
         hidden?.remove(pack.id)
@@ -100,7 +135,7 @@ struct Progress: Codable {
         next.removeAll { $0.id == pack.id }
         next.append(pack)
         installed = next
-        reconcile(bundled, previous: old)
+        reconcile(bundled, previous: current.map { Self.answers(in: [$0]) } ?? [:])
     }
 
     mutating func remove(_ id: String, bundled: [Workbook]) {
@@ -117,33 +152,48 @@ struct Progress: Codable {
         reconcile(bundled)
     }
 
-    // A round is a snapshot of its question order. Keep it only while the
-    // same answers can still be scored, including in mixed review/exam rounds.
-    private mutating func reconcile(_ bundled: [Workbook], previous: Catalog? = nil) {
-        let catalog = Catalog(bundled: bundled, progress: self)
-        let versions = Dictionary(uniqueKeysWithValues: bundled.map { ($0.id, $0.version) })
+    private func previousAnswers(for bundled: [Workbook]) -> LessonAnswers {
         let pinned = Set((installed ?? []).map(\.id))
-        let changed = (bundleVersions ?? [:]).filter {
-            !pinned.contains($0.key) && versions[$0.key] != $0.value
-        }.keys
-        bundleVersions = versions
+        var previous = LessonAnswers()
+        for pack in bundled where !pinned.contains(pack.id) {
+            guard let version = bundleVersions?[pack.id], version != pack.version else { continue }
+            let fallback = version == Self.initialVersion ? Self.initialAnswers : [:]
+            for lesson in pack.lessons {
+                let key = pack.key(for: lesson)
+                // An unknown old lesson cannot establish compatibility.
+                previous[key] = bundleAnswers?[key] ?? fallback[key] ?? []
+            }
+        }
+        return previous
+    }
+
+    // Only updated books need comparison. Mixed rounds have their own order.
+    private mutating func reconcile(_ bundled: [Workbook], previous: LessonAnswers = [:]) {
+        let catalog = Catalog(bundled: bundled, progress: self)
+        bundleVersions = Dictionary(uniqueKeysWithValues: bundled.map { ($0.id, $0.version) })
+        rememberBundleAnswers(bundled)
         review.removeAll { key in
             guard let ref = QuestionRef(key) else { return true }
             return catalog.questions[ref] == nil
         }
         func compatible(_ ref: QuestionRef) -> Bool {
             guard let question = catalog.questions[ref] else { return false }
-            if let previous { return previous.questions[ref]?.answer == question.answer }
-            return !changed.contains { ref.lesson.hasPrefix("d/\($0)/") }
+            guard let old = previous[ref.lesson] else { return true }
+            return old.contains(Answer(question))
+        }
+        func compatibleLesson(_ key: String) -> Bool {
+            guard let lesson = catalog.lessons[key] else { return false }
+            guard let old = previous[key] else { return true }
+            return old == lesson.items.map(Answer.init)
         }
         sessions = sessions.filter { key, round in
-            round.items.allSatisfy(compatible) &&
-                (!key.hasPrefix("d/") || round.items == catalog.references(key))
+            if key.hasPrefix("d/") {
+                return compatibleLesson(key) && round.items == catalog.references(key)
+            }
+            return round.items.allSatisfy(compatible)
         }
         best = best.filter { key, _ in
-            guard key.hasPrefix("d/") else { return true }
-            let refs = catalog.references(key)
-            return !refs.isEmpty && refs.allSatisfy(compatible) && (previous == nil || previous?.references(key) == refs)
+            !key.hasPrefix("d/") || compatibleLesson(key)
         }
         if sessions[current] == nil {
             if catalog.lessons[current] == nil { current = catalog.order.first ?? "" }
@@ -245,11 +295,14 @@ struct Progress: Codable {
         }
         let versions = Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0.version) })
         if legacy {
-            let initial = SemanticVersion(1, 0, 0)
-            p.bundleVersions = versions.merging(["daily": initial, "themes": initial]) { _, old in old }
+            p.bundleVersions = versions.merging(["daily": initialVersion, "themes": initialVersion]) { _, old in old }
         }
         guard p.bundleVersions != nil else { throw invalid }
-        if p.bundleVersions != versions { p.reconcile(library) }
+        if p.bundleVersions != versions {
+            p.reconcile(library, previous: p.previousAnswers(for: library))
+        } else {
+            p.rememberBundleAnswers(library)
+        }
         let catalog = Catalog(bundled: library, progress: p)
         guard p.sessions[p.current] != nil || (catalog.order.isEmpty && p.current.isEmpty),
               p.review.allSatisfy({ key in QuestionRef(key).map { catalog.questions[$0] != nil } ?? false })

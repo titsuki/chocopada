@@ -12,7 +12,8 @@ let library = try files.filter { $0.lastPathComponent.hasSuffix(".pack.json") }
 if CommandLine.arguments.contains("--resources-only") {
     let (loaded, warnings) = Files.workbooks()
     assert(warnings.isEmpty && loaded.map(\.id) == library.map(\.id))
-    for name in ["HangulMobile.bin", "HangulAux.bin", "Labels.json", "Seoul.png", "ChocoPada.png"] {
+    for name in ["HangulMobile.bin", "HangulAux.bin", "Labels.json", "Seoul.png", "ChocoPada.png",
+                 "BundleAnswers-1.0.0.json"] {
         let resource = resources.appendingPathComponent(name)
         let found = try Files.resource(resource.deletingPathExtension().lastPathComponent, resource.pathExtension)
         assert(FileManager.default.contentsEqual(atPath: found.path, andPath: resource.path))
@@ -135,6 +136,36 @@ for unsupportedVersion in ["2.0.1", "2.1.0", "3.0.0", "2.0", "02.0.0"] {
 }
 print("OK: integer v2 backup, nested versions, progress preservation, unsupported formats")
 
+func checkOriginalBundles() throws {
+    let newer = library.map {
+        Workbook(schema: $0.schema, id: $0.id, version: v2, title: "新版", lessons: $0.lessons)
+    }
+    let migrated = try Progress.decode(legacy, library: newer)
+    assert(migrated.sessions["d/daily/1"]?.score == 1 && migrated.best == p.best)
+
+    // A pre-update v2 backup has no saved answers. Exercise all 22 original lessons.
+    var original = Progress.initial(library)
+    for key in catalog.order { original.best[key] = 5 }
+    let data = try encoder.encode(original)
+    let json = try JSONSerialization.jsonObject(with: data) as! [String:Any]
+    assert(json["bundleAnswers"] == nil)
+    let restored = try Progress.decode(data, library: newer)
+    assert(restored.best == original.best)
+
+    var changed = newer
+    let daily = changed.removeFirst()
+    var lessons = daily.lessons
+    var items = lessons[0].items
+    items[0] = Question(id: items[0].id, answer: "새", prompt: "新")
+    lessons[0] = Lesson(id: lessons[0].id, title: lessons[0].title, items: items)
+    changed.append(Workbook(schema: daily.schema, id: daily.id, version: v2, title: daily.title, lessons: lessons))
+    let result = try Progress.decode(legacy, library: changed)
+    assert(result.sessions["d/daily/1"] == nil && result.best["d/daily/1"] == nil)
+    assert(result.best["d/themes/1"] == 9 && result.total == 7)
+}
+try checkOriginalBundles()
+print("OK: direct upgrade from original v1 and v2 backups, all bundled lessons")
+
 let before = p
 let reviewRefs = p.review.compactMap { QuestionRef($0) }
 p.sessions["r"] = Round(items: reviewRefs)
@@ -188,6 +219,65 @@ p.remove("extra", bundled: library)
 assert(p.sessions[key] == nil && p.sessions[p.current] != nil && p.total == before.total)
 assert(p.sessions["d/user-v1-0/1"]?.draft == "한" && p.best["d/daily/1"] == 8)
 print("OK: install, update, invalid input, backup, deletion")
+
+func checkBundledUpdates() throws {
+    let first = Question(id: "one", answer: "하나", prompt: "一")
+    let second = Question(id: "two", answer: "둘", prompt: "二")
+    func edition(_ version: SemanticVersion, _ items: [Question]) -> Workbook {
+        Workbook(schema: v1, id: "extra", version: version, title: "例", lessons: [
+            Lesson(id: "a", title: "A", items: items),
+            Lesson(id: "b", title: "B", items: [first])
+        ])
+    }
+    let original = edition(v1, [first, second])
+    let other = "d/extra/b"
+    let one = QuestionRef(key, first.id), two = QuestionRef(key, second.id)
+    var record = Progress.initial([original])
+    record.sessions[key] = Round(items: [one, two], pos: 1, results: [true], draft: "둘")
+    record.sessions["r"] = Round(items: [one, QuestionRef(other, first.id)])
+    record.sessions["t1"] = Round(items: Array(repeating: two, count: 10))
+    record.best = [key: 2, other: 1]
+    record.review = [one.key, two.key]
+    let corrected = edition(SemanticVersion(1, 0, 1), [
+        Question(id: first.id, answer: first.answer, prompt: "ひとつ"), second
+    ])
+    let updated = try Progress.decode(record.backup(library: [original]), library: [corrected])
+    assert(updated.sessions[key]?.draft == "둘" && updated.sessions[key]?.score == 1)
+    assert(updated.best == record.best && updated.review == record.review)
+    assert(updated.sessions["r"] != nil && updated.sessions["t1"] != nil)
+
+    let saved = try updated.backup(library: [corrected])
+    let changed = Question(id: first.id, answer: "한", prompt: first.prompt)
+    let correctedAnswer = try Progress.decode(saved, library: [edition(v2, [changed, second])])
+    let reordered = try Progress.decode(saved, library: [edition(v2, [second, first])])
+    let removed = try Progress.decode(saved, library: [edition(v2, [first])])
+    for result in [correctedAnswer, reordered, removed] {
+        assert(result.current == key && result.sessions[key]?.pos == 0 && result.sessions[key]?.draft == "")
+        assert(result.best[key] == nil && result.best[other] == 1)
+    }
+    assert(correctedAnswer.sessions["r"] == nil && correctedAnswer.sessions["t1"] != nil)
+    assert(reordered.sessions["r"] != nil && reordered.sessions["t1"] != nil)
+    assert(removed.sessions["r"] != nil && removed.sessions["t1"] == nil)
+    assert(correctedAnswer.review == record.review && removed.review == [one.key])
+
+    // An old backup of a third-party bundle can learn the answers only if
+    // opened with the same edition before the next update.
+    var json = try JSONSerialization.jsonObject(with: saved) as! [String:Any]
+    json.removeValue(forKey: "bundleAnswers")
+    let old = try JSONSerialization.data(withJSONObject: json)
+    let next = edition(v2, [first, second])
+    let unknown = try Progress.decode(old, library: [next])
+    assert(unknown.sessions[key]?.pos == 0 && unknown.best[key] == nil)
+    let backfilled = try Progress.decode(old, library: [corrected])
+    let resumed = try Progress.decode(encoder.encode(backfilled), library: [next])
+    assert(resumed.sessions[key]?.draft == "둘" && resumed.best == record.best)
+
+    try record.install(edition(v2, [first, second]), bundled: [original])
+    let pinned = try Progress.decode(encoder.encode(record), library: [edition(v3, [changed])])
+    assert(pinned.sessions[key]?.draft == "둘" && pinned.best == record.best)
+}
+try checkBundledUpdates()
+print("OK: bundled corrections, answer and order changes, mixed rounds, overrides")
 
 var blank = Progress.initial(library)
 for pack in library { blank.remove(pack.id, bundled: library) }
