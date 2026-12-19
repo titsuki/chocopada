@@ -273,11 +273,11 @@ import UniformTypeIdentifiers
     @State private var choosingFolder = false
     @State private var confirmDisconnect = false
     @State private var exporting = false
-    @State private var pending: Progress?
+    @State private var pending: LocalStore.Candidate?
     @State private var confirmImport = false
     @State private var chooseCloud = false
     @State private var status = ""
-    private var previous: URL { LocalStore.file.deletingLastPathComponent().appendingPathComponent("Previous.json") }
+    private var previous: URL { study.store.previous }
 
     private func bind<T>(_ key: WritableKeyPath<Progress,T>) -> Binding<T> {
         Binding(get:{ study.state[keyPath:key] },set:{ value in
@@ -303,13 +303,22 @@ import UniformTypeIdentifiers
             }
             cloud
             Section {
+                if !study.saved {
+                    Button("端末への保存を再試行") {
+                        study.persist()
+                        status = study.saved ? "このiPadに保存しました。" : (study.error ?? "未保存です。")
+                    }
+                }
                 Text("\(study.state.total)問  ・  \(study.state.history.count)日分の記録")
                 Text("学習記録の保存形式 \(study.state.version.description)")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("ファイルに書き出す") {
-                    do { file = BackupFile(try JSONEncoder().encode(study.state)); exporting = true }
+                    status = ""
+                    do { file = BackupFile(try study.state.backup(library: study.books)); exporting = true }
                     catch { status = error.localizedDescription }
                 }
+                Text("書き出した記録には筆跡や追加教材も含まれます。共有先にご注意ください。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Button("JSONを読み込む") { choosingFolder = false; importing = true }
                 if FileManager.default.fileExists(atPath:previous.path) {
                     Button("前回入れ替える前の記録を復元") { read(previous) }
@@ -332,7 +341,7 @@ import UniformTypeIdentifiers
         .fileExporter(isPresented:$exporting,document:file,contentType:.json,defaultFilename:"\(Brand.name)-\(StudyDay.key())") { result in
             switch result {
             case .success: status = "保存しました。"
-            case .failure(let error): status = error.localizedDescription
+            case .failure(let error): status = LocalStore.message(error)
             }
         }
         .fileImporter(isPresented:$importing,allowedContentTypes:choosingFolder ? [.folder] : [.json]) { result in
@@ -340,9 +349,7 @@ import UniformTypeIdentifiers
             case .success(let url) where choosingFolder:
                 Task { await study.syncDrive(selecting: url) }
             case .success(let url):
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                read(url)
+                withFileAccess(url) { read(url) }
             case .failure(let error): status = error.localizedDescription
             }
         }
@@ -350,26 +357,23 @@ import UniformTypeIdentifiers
             Button("入れ替える",role:.destructive) {
                 guard let pending else { return }
                 do {
-                    try study.replace(with:pending,imported:true)
+                    let record = try withFileAccess(pending.url) { try pending.verified() }
+                    try study.replace(with: record, imported: true)
                     status = "復元しました。"
-                } catch { status = error.localizedDescription }
+                } catch { status = LocalStore.message(error) }
             }
             Button("キャンセル",role:.cancel) {}
         } message: {
-            Text("現在の\(study.state.total)問分の記録を、選んだ\(pending?.total ?? 0)問分に入れ替えます。追加した問題集と設定も入れ替わります。同期が有効な場合は保存先にも反映されます。")
+            Text("現在の\(study.state.total)問分の記録を、\(pending?.url.lastPathComponent ?? "")（\(pending.map { recordSummary($0.record) } ?? "")）に入れ替えます。追加した問題集と設定も入れ替わります。同期が有効な場合は保存先にも反映されます。")
         }
     }
     private func read(_ url: URL) {
         do {
-            pending = try Progress.decode(Data(contentsOf:url),library:study.books)
+            status = ""
+            pending = try LocalStore.Candidate(url: url, library: study.books)
             confirmImport = true
         } catch { status = "読み込めませんでした。\(error.localizedDescription)" }
     }
-    private func summary(_ progress: Progress) -> String {
-        let date = progress.modified?.formatted(date: .numeric, time: .shortened) ?? "更新日時なし"
-        return "\(progress.total)問  ・  \(date)"
-    }
-
     private var cloud: some View {
         Section("保存先") {
             Label("このiPadに自動保存",systemImage:"ipad")
@@ -401,8 +405,8 @@ import UniformTypeIdentifiers
                 if let incoming = study.conflict {
                     let source = study.drive == nil ? "iCloud" : "フォルダ"
                     Text("このiPadと\(source)に異なる記録があります。")
-                    LabeledContent("このiPad",value:summary(study.state))
-                    LabeledContent(source,value:summary(incoming))
+                    LabeledContent("このiPad",value:recordSummary(study.state))
+                    LabeledContent(source,value:recordSummary(incoming))
                     Button("残す記録を選ぶ") { chooseCloud = true }.disabled(study.syncing)
                         .confirmationDialog("一方の記録を両方に反映します。先にファイルに書き出すこともできます。",isPresented:$chooseCloud,titleVisibility:.visible) {
                             Button("このiPadの記録を残す",role:.destructive) { Task { await study.sync(preferLocal:true) } }
@@ -420,6 +424,82 @@ import UniformTypeIdentifiers
                         Button("連携を解除",role:.destructive) { study.disconnectDrive() }
                         Button("キャンセル",role:.cancel) {}
                     }
+            }
+        }
+    }
+}
+
+private func withFileAccess<T>(_ url: URL, _ operation: () throws -> T) rethrows -> T {
+    let access = url.startAccessingSecurityScopedResource()
+    defer { if access { url.stopAccessingSecurityScopedResource() } }
+    return try operation()
+}
+
+private func recordSummary(_ progress: Progress) -> String {
+    let date = progress.modified?.formatted(date: .numeric, time: .shortened) ?? "更新日時なし"
+    return "\(progress.total)問 ・ \(date)"
+}
+
+@MainActor struct RecoveryView: View {
+    @ObservedObject var study: Study
+    let issue: LocalStore.Recovery
+    @State private var pending: LocalStore.Candidate?
+    @State private var importing = false
+    @State private var resetting = false
+    @State private var status = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(issue.reason)
+                    Text("復旧まで学習・自動保存・同期を保留しています。")
+                    Button("読み込みを再試行") {
+                        status = ""
+                        study.retryLaunch()
+                    }
+                }
+                if let candidate = issue.candidate {
+                    Section("前回入れ替える前の記録") {
+                        Text(recordSummary(candidate.record))
+                        Button("退避分から復元…") { pending = candidate }
+                    }
+                }
+                if !issue.retryOnly {
+                    Section("ほかの復旧方法") {
+                        Button("外部バックアップを選ぶ…") { importing = true }
+                        Button("このiPadの学習記録を初期化…", role: .destructive) { resetting = true }
+                            .alert("初期化して最初から始めますか？", isPresented: $resetting) {
+                                Button("初期化する", role: .destructive) {
+                                    do { try study.recover(nil) }
+                                    catch { status = LocalStore.message(error) }
+                                }
+                                Button("キャンセル", role: .cancel) {}
+                            } message: {
+                                Text("このiPadの進捗・追加教材・設定を初期状態にします。保全した原本と退避分は残します。同期先と異なる場合は残す記録を選べます。")
+                            }
+                    }
+                }
+                if !status.isEmpty { Text(status) }
+            }
+            .navigationTitle("学習記録の復旧")
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                do {
+                    let url = try result.get()
+                    pending = try withFileAccess(url) { try LocalStore.Candidate(url: url, library: study.books) }
+                    status = ""
+                } catch { status = "読み込めません。"+LocalStore.message(error) }
+            }
+            .alert("学習記録を復元しますか？", isPresented: Binding(
+                get: { pending != nil }, set: { if !$0 { pending = nil } }
+            ), presenting: pending) { candidate in
+                Button("復元する") {
+                    do { try withFileAccess(candidate.url) { try study.recover(candidate) } }
+                    catch { status = LocalStore.message(error) }
+                }
+                Button("キャンセル", role: .cancel) {}
+            } message: { candidate in
+                Text("現在の件数は不明です。\(candidate.url.lastPathComponent)（\(recordSummary(candidate.record))）で、教材・設定を含む記録全体を入れ替えます。同期先と異なる場合は残す記録を選べます。")
             }
         }
     }

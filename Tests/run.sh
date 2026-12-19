@@ -4,8 +4,9 @@ cd "$(dirname "$0")/.."
 test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 swiftc -frontend -parse ChocoPada.swiftpm/*.swift
+swiftc -frontend -parse -D CLOUD_SYNC ChocoPada.swiftpm/*.swift
 # Exercise the package build flag without a generated Bundle.module accessor.
-swiftc -swift-version 5 -D SWIFT_PACKAGE ChocoPada.swiftpm/SemanticVersion.swift ChocoPada.swiftpm/Workbook.swift ChocoPada.swiftpm/Progress.swift ChocoPada.swiftpm/Files.swift ChocoPada.swiftpm/DriveFile.swift Tests/main.swift -o "$test_dir/test"
+swiftc -swift-version 5 -D SWIFT_PACKAGE ChocoPada.swiftpm/SemanticVersion.swift ChocoPada.swiftpm/Workbook.swift ChocoPada.swiftpm/Progress.swift ChocoPada.swiftpm/Files.swift ChocoPada.swiftpm/DriveFile.swift ChocoPada.swiftpm/LocalStore.swift Tests/main.swift -o "$test_dir/test"
 cp -R ChocoPada.swiftpm/Resources "$test_dir/ChocoPada_AppModule.bundle"
 "$test_dir/test" --resources-only
 mv "$test_dir/ChocoPada_AppModule.bundle" "$test_dir/Resources"
@@ -20,6 +21,7 @@ if command -v xcrun >/dev/null && sdk=$(xcrun --sdk iphoneos --show-sdk-path 2>/
     set -- -typecheck -parse-as-library -module-name AppModule \
         -target arm64-apple-ios17.0 -sdk "$sdk" -D SWIFT_PACKAGE "$@"
     xcrun --sdk iphoneos swiftc -swift-version 5 "$@"
+    xcrun --sdk iphoneos swiftc -swift-version 5 -D CLOUD_SYNC "$@"
     if xcrun --sdk iphoneos swiftc -help | grep -q -- '-default-isolation'; then
         xcrun --sdk iphoneos swiftc -swift-version 6 -default-isolation MainActor "$@"
     fi

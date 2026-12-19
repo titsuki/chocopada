@@ -320,3 +320,184 @@ assert(!FileManager.default.fileExists(atPath: destination.path))
 try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: export)
 rejects { _ = try DriveFile.read(destination) }
 print("OK: folder round trip, stale writes, file removal and symlink protection")
+
+// Exercise the production store in an isolated application-support directory.
+let store = LocalStore(directory: folder.appendingPathComponent("study"))
+let fm = FileManager.default
+func bytes(_ url: URL) -> Data? { try? Data(contentsOf: url) }
+func launch(_ linked: Bool = false) -> LocalStore.Launch { store.open(library: library, linked: linked) }
+assert(launch().recovery == nil && launch().record.total == 0)
+assert(launch(true).recovery != nil)
+try store.store(oldBytes)
+assert(launch().record.revision == anchor && launch().recovery == nil)
+let corrupt = Data("broken".utf8)
+try corrupt.write(to: store.previous)
+assert(launch().recovery == nil)
+try newBytes.write(to: store.previous)
+try fm.removeItem(at: store.file)
+assert(launch().recovery?.candidate?.record.total == 10)
+try corrupt.write(to: store.file)
+let failedLaunch = launch().recovery!
+assert(failedLaunch.candidate?.record.total == 10 && !failedLaunch.retryOnly)
+assert(bytes(failedLaunch.original!) == corrupt && bytes(store.previous) == newBytes)
+assert(launch().recovery?.original == failedLaunch.original && bytes(store.file) == corrupt)
+try Data().write(to: store.previous)
+assert(launch().recovery?.candidate == nil && bytes(store.previous) == Data())
+try fm.removeItem(at: store.previous)
+assert(launch().recovery?.candidate == nil && bytes(store.previous) == nil)
+try fm.removeItem(at: store.file)
+assert(launch().recovery != nil)
+try fm.createDirectory(at: store.file, withIntermediateDirectories: false)
+assert(launch().recovery?.retryOnly == true)
+try fm.removeItem(at: store.file)
+try store.store(oldBytes)
+assert(launch().recovery == nil)
+print("OK: first launch, missing, corrupt, inaccessible and valid records, separate preservation")
+
+try corrupt.write(to: store.file)
+try newBytes.write(to: store.previous)
+let issue = launch(true).recovery!
+let choice = issue.candidate!
+try oldBytes.write(to: store.previous)
+rejects { _ = try store.recover(issue, from: choice, library: library) }
+assert(bytes(store.file) == corrupt && bytes(store.previous) == oldBytes)
+try newBytes.write(to: store.previous)
+try oldBytes.write(to: store.file)
+rejects { _ = try store.recover(issue, from: choice, library: library) }
+assert(bytes(store.file) == oldBytes)
+try corrupt.write(to: store.file)
+try fm.createDirectory(at: store.syncReview, withIntermediateDirectories: false)
+rejects { _ = try store.recover(issue, from: choice, library: library) }
+assert(bytes(store.previous) == newBytes && launch(true).recovery != nil)
+try fm.removeItem(at: store.syncReview)
+let recovered = try store.recover(issue, from: choice, library: library)
+assert(launch(true).record.total == 10 && bytes(store.previous) == newBytes)
+assert(bytes(issue.original!) == corrupt && recovered.revision != remote)
+let decision = try DriveAction.decide(local: recovered.revision, remote: remote,
+                                      anchor: store.syncAnchor(remote), creating: false)
+assert(decision == .conflict)
+store.finishComparison()
+let normalAnchor = try store.syncAnchor(remote)
+assert(normalAnchor == remote)
+try corrupt.write(to: store.file)
+let reset = try store.recover(launch().recovery!, from: nil, library: library)
+assert(reset.total == 0 && reset.revision != nil && launch().recovery == nil)
+assert(bytes(store.previous) == newBytes && bytes(issue.original!) == corrupt)
+print("OK: stale source and destination, recovery write failure, restart, reset and sync comparison")
+
+func boundaryRecord(_ record: Progress) throws -> Progress {
+    var snapshot = record
+    let extra = Progress.maxBytes - (try encoder.encode(snapshot)).count
+    snapshot.sessions[snapshot.current]?.draft += String(repeating: "a", count: extra)
+    return snapshot
+}
+func checkLimits() throws {
+    let exact = try boundaryRecord(snapshot.asImport())
+    let data = try exact.backup(library: library)
+    assert(data.count == 33_554_432)
+    try store.store(data)
+    assert(launch().record.sessions[exact.current]?.draft == exact.sessions[exact.current]?.draft)
+    try DriveFile.write(data, to: store.previous, replacing: newBytes)
+    let candidate = try LocalStore.Candidate(url: store.previous, library: library)
+    try corrupt.write(to: store.file)
+    let restored = try store.recover(launch().recovery!, from: candidate, library: library)
+    let restoredData = try restored.encoded(for: "復元後の保存")
+    let savedBeforeFailure = bytes(store.file)!
+    assert(restoredData.count == Progress.maxBytes && launch().record.total == snapshot.total)
+    var larger = exact
+    larger.sessions[larger.current]?.draft += "b"
+    let over = try encoder.encode(larger)
+    assert(over.count == 33_554_433)
+    rejects { _ = try larger.backup(library: library) }
+    rejects { _ = try Progress.decode(over, library: library) }
+    rejects { try store.store(over) }
+    rejects { try DriveFile.write(over, to: store.previous, replacing: data) }
+    assert(bytes(store.previous) == data && bytes(store.file) == savedBeforeFailure)
+    try fm.removeItem(at: destination) // symlink from the earlier folder test
+    try over.write(to: destination)
+    rejects { _ = try DriveFile.read(destination) }
+    rejects { _ = try LocalStore.Candidate(url: destination, library: library) }
+    try over.write(to: store.file)
+    let oversized = launch().recovery!
+    assert(bytes(oversized.original!) == over && bytes(store.previous) == data)
+    try store.store(oldBytes)
+    let withoutUpdate = try boundaryRecord(Progress.initial(library))
+    rejects { _ = try withoutUpdate.backup(library: library) }
+    // A valid file at the limit can be too large to re-import with metadata.
+    let unversioned = try encoder.encode(withoutUpdate)
+    try store.store(unversioned)
+    rejects { try store.replace(newBytes, library: library) }
+    assert(bytes(store.previous) == data && bytes(store.file) == unversioned)
+    try store.store(oldBytes)
+    var invalid = snapshot
+    invalid.review = ["d/daily/1/1", "d/daily/1/1"]
+    rejects { _ = try invalid.backup(library: library) }
+    print("OK: actual 32 MiB export, restore, local and folder I/O, +1 byte, invalid and expanded imports")
+}
+try checkLimits()
+
+try legacy.write(to: store.file)
+let converted = launch().record
+assert(converted.current == before.current && converted.total == 7 && converted.review == before.review)
+let convertedData = try converted.backup(library: library)
+try store.replace(convertedData, library: library)
+assert(bytes(store.previous) == legacy && launch().record.total == 7)
+try store.store(oldBytes)
+try newBytes.write(to: store.previous)
+try oldBytes.write(to: store.pending)
+try convertedData.write(to: store.file) // killed before Previous was committed
+assert(launch().record.revision == anchor && bytes(store.previous) == newBytes && bytes(store.pending) == nil)
+try corrupt.write(to: store.file)
+rejects { try store.replace(newBytes, library: library) }
+assert(bytes(store.file) == corrupt && bytes(store.previous) == newBytes)
+try store.store(oldBytes)
+try fm.removeItem(at: store.previous)
+try fm.createDirectory(at: store.previous, withIntermediateDirectories: false)
+rejects { try store.replace(newBytes, library: library) }
+assert(bytes(store.file) == oldBytes && bytes(store.pending) == nil)
+try fm.removeItem(at: store.previous)
+try newBytes.write(to: store.previous)
+try fm.createDirectory(at: store.pending, withIntermediateDirectories: false)
+rejects { try store.replace(convertedData, library: library) }
+assert(bytes(store.file) == oldBytes && bytes(store.previous) == newBytes)
+try fm.removeItem(at: store.pending)
+rejects { try store.replace(corrupt, library: library) }
+assert(bytes(store.file) == oldBytes && bytes(store.previous) == newBytes)
+var editing = launch().record
+for change in 1...3 {
+    let original = bytes(store.file)
+    if change == 3 { editing.remove("extra", bundled: library) }
+    else { try editing.install(sample(SemanticVersion(change,0,0), "이"), bundled: library) }
+    try store.replace(editing.asImport().encoded(for: "教材変更"), library: library)
+    let previous = try LocalStore.Candidate(url: store.previous, library: library)
+    assert(previous.data == original)
+    assert(launch().record.installed?.count == editing.installed?.count)
+}
+print("OK: v1 launch, interrupted replacement, failed staging, rollback and workbook changes")
+
+let blocked = LocalStore(directory: folder.appendingPathComponent("blocked"))
+try fm.createDirectory(at: blocked.directory, withIntermediateDirectories: true)
+try corrupt.write(to: blocked.file)
+try newBytes.write(to: blocked.previous)
+let unavailable = blocked.directory.appendingPathComponent("Unreadable")
+try Data().write(to: unavailable)
+let blockedIssue = blocked.open(library: library, linked: false).recovery!
+assert(blockedIssue.retryOnly)
+rejects { _ = try blocked.recover(blockedIssue, from: nil, library: library) }
+assert(bytes(blocked.file) == corrupt && bytes(blocked.previous) == newBytes)
+try fm.removeItem(at: unavailable)
+let retryIssue = blocked.open(library: library, linked: false).recovery!
+let external = folder.appendingPathComponent("external.json")
+try legacy.write(to: external)
+let externalCandidate = try LocalStore.Candidate(url: external, library: library)
+let externalResult = try blocked.recover(retryIssue, from: externalCandidate, library: library)
+assert(externalResult.total == 7 && externalResult.current == before.current && bytes(external) == legacy)
+assert(bytes(blocked.previous) == newBytes && bytes(retryIssue.original!) == corrupt)
+let expandedLegacy = String(decoding: legacy, as: UTF8.self).replacingOccurrences(
+    of: "\"draft\":\"\"", with: "\"draft\":\""+String(repeating: "a", count: Progress.maxBytes-legacy.count)+"\"")
+assert(expandedLegacy.utf8.count == Progress.maxBytes)
+try Data(expandedLegacy.utf8).write(to: blocked.file)
+let migratedIssue = blocked.open(library: library, linked: false).recovery!
+assert(migratedIssue.reason.contains("32 MiB") && bytes(blocked.previous) == newBytes)
+assert(LocalStore.message(CocoaError(.fileWriteOutOfSpace)).contains("空き容量"))
+print("OK: failed preservation and retry, external restore, oversized v1 migration and capacity guidance")

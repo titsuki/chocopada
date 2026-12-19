@@ -64,28 +64,52 @@ enum Panel: String, Identifiable {
         if state.current == "r" { return "復習" }
         return hasLesson ? lesson.title : "問題集"
     }
+    @Published private(set) var recovery: LocalStore.Recovery?
+    let store = LocalStore.device
+
+    private static var hasSyncHistory: Bool {
+        let defaults = UserDefaults.standard
+        return defaults.data(forKey: "driveLink") != nil || defaults.bool(forKey: "cloudEnabled") ||
+            defaults.string(forKey: "lastSync") != nil
+    }
+
     init() {
         let (library, warnings) = Files.workbooks()
         books = library
-        var initial = Progress.initial(library)
-        var warning = warnings.isEmpty ? nil : warnings.joined(separator: "\n")
-        if FileManager.default.fileExists(atPath: LocalStore.file.path) {
-            do { initial = try Progress.decode(Data(contentsOf: LocalStore.file), library: library) }
-            catch {
-                try? LocalStore.keepPrevious()
-                warning = "保存ファイルを開けませんでした。設定からバックアップを読み込めます。"
-            }
+        let launch = LocalStore.device.open(library: library, linked: Self.hasSyncHistory)
+        catalog = Catalog(bundled: library, progress: launch.record)
+        state = launch.record
+        recovery = launch.recovery
+        error = warnings.isEmpty ? nil : warnings.joined(separator: "\n")
+        if recovery == nil {
+            if state.revision == nil { drive?.anchor = nil }
+            restorePads()
         }
-        catalog = Catalog(bundled: library, progress: initial)
-        state = initial
-        error = warning
-        // A reset or unreadable local store cannot be a descendant of the
-        // last shared revision. Do not let the first new edit replace it.
-        if initial.revision == nil { drive?.anchor = nil }
-        restorePads()
     }
+
+    func retryLaunch() {
+        guard recovery != nil else { return }
+        let launch = store.open(library: books, linked: Self.hasSyncHistory)
+        if let issue = launch.recovery {
+            recovery = issue
+        } else {
+            if launch.record.revision == nil { drive?.anchor = nil }
+            apply(launch.record)
+            recovery = nil
+            Task { await boot() }
+        }
+    }
+
+    func recover(_ candidate: LocalStore.Candidate?) throws {
+        guard let issue = recovery else { return }
+        let restored = try store.recover(issue, from: candidate, library: books)
+        apply(restored)
+        recovery = nil
+        Task { await boot() }
+    }
+
     func boot() async {
-        guard !hasStarted else { return }
+        guard recovery == nil, !hasStarted else { return }
         hasStarted = true
         do { try await reader.prepare() }
         catch { self.error = "認識モデルを開けません。\(error.localizedDescription)"; state.keyboard = true }
@@ -94,13 +118,18 @@ enum Panel: String, Identifiable {
         if hasLesson && state.auto && !round.shown && panel == nil && !speaker.isSpeaking && playback == nil { listen() }
     }
     func persist() {
+        guard recovery == nil else { return }
         saveTask?.cancel()
         do {
-            try LocalStore.store(JSONEncoder().encode(state))
+            try store.store(state.encoded(for: "端末保存"))
             saved = true
-        } catch { saved = false }
+        } catch {
+            saved = false
+            self.error = "未保存です。"+LocalStore.message(error)+" 再試行してください。"
+        }
     }
     func changed(immediate: Bool = true) {
+        guard recovery == nil else { return }
         state.revision = UUID()
         state.modified = Date()
         if immediate { persist() }
@@ -144,6 +173,7 @@ enum Panel: String, Identifiable {
         round.drawingWidths = widths.map { Double($0) }
     }
     func open(_ destination: Panel) {
+        guard recovery == nil else { return }
         stop()
         persist()
         panel = destination
@@ -358,11 +388,14 @@ enum Panel: String, Identifiable {
         select(key)
     }
     func replace(with progress: Progress, imported: Bool) throws {
-        try LocalStore.keepPrevious()
-        var p = progress
-        if imported { p.revision = UUID(); p.modified = Date() }
-        let bytes = try JSONEncoder().encode(p)
-        try LocalStore.store(bytes)
+        guard recovery == nil else { throw AppProblem("学習記録の復旧を先に完了してください。") }
+        let p = imported ? progress.asImport() : progress
+        try store.replace(p.encoded(for: "入れ替え後の保存"), library: books)
+        apply(p)
+        if imported { scheduleSync() }
+    }
+
+    private func apply(_ p: Progress) {
         recording.clear()
         catalog = Catalog(bundled: books, progress: p)
         state = p
@@ -370,6 +403,5 @@ enum Panel: String, Identifiable {
         restorePads()
         saveTask?.cancel()
         saved = true
-        if imported { scheduleSync() }
     }
 }

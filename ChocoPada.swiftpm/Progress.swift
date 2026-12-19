@@ -182,9 +182,46 @@ struct Progress: Codable {
 
     nonisolated static let maxBytes = 32 * 1024 * 1024
 
+    nonisolated static func checkSize(_ count: Int, operation: String, reading: Bool = false) throws {
+        guard count > maxBytes else { return }
+        let help = reading ? "上限内の別の記録を選んでください。" :
+            "不要な追加教材を個別に書き出してから整理してください。教材を削除するとその進捗も消えます。"
+        throw AppProblem("\(operation)できません。学習データが上限の32 MiBを超えています。\(help)")
+    }
+
+    func encoded(for operation: String) throws -> Data {
+        let bytes = try JSONEncoder().encode(self)
+        try Self.checkSize(bytes.count, operation: operation)
+        return bytes
+    }
+
+    func backup(library: [Workbook]) throws -> Data {
+        let data = try encoded(for: "書き出し")
+        let restored = try Self.restorable(data, library: library, operation: "書き出し後の復元")
+        // A changed bundle would reconcile sessions during import.
+        guard restored.bundleVersions == bundleVersions else {
+            throw AppProblem("教材の版が変わったため、学習記録をそのまま復元できません。")
+        }
+        return data
+    }
+
+    static func restorable(_ data: Data, library: [Workbook], operation: String) throws -> Progress {
+        let record = try decode(data, library: library)
+        _ = try record.asImport().encoded(for: operation)
+        return record
+    }
+
+    func asImport() -> Progress {
+        var result = self
+        result.revision = UUID()
+        // Keep the timestamp width stable between export preflight and import.
+        result.modified = Date(timeIntervalSinceReferenceDate: Date().timeIntervalSinceReferenceDate.rounded(.down))
+        return result
+    }
+
     static func decode(_ data: Data, library: [Workbook]) throws -> Progress {
         let invalid = AppProblem("保存ファイルが不正か、別のバージョンです。")
-        guard data.count <= maxBytes else { throw invalid }
+        try checkSize(data.count, operation: "読み込み", reading: true)
         var p = try JSONDecoder().decode(Progress.self, from: data)
         let legacy = p.version == SemanticVersion(1, 0, 0)
         if legacy { try p.migrateV1(data) }

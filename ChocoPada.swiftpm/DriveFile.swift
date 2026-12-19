@@ -50,9 +50,10 @@ enum DriveFile: String, Codable, Sendable {
         do {
             let attributes = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
             guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
-                  let count = attributes.fileSize, count <= Progress.maxBytes else {
-                throw AppProblem("32 MB以下の学習データファイルを指定してください。")
+                  let count = attributes.fileSize else {
+                throw CocoaError(.fileReadUnknown)
             }
+            try Progress.checkSize(count, operation: "読み込み", reading: true)
             return try Data(contentsOf: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return nil
@@ -62,10 +63,18 @@ enum DriveFile: String, Codable, Sendable {
     // Called inside one coordinated write. A different editor may have saved
     // while the app was decoding the previous snapshot or asking for a choice.
     nonisolated static func write(_ bytes: Data, to url: URL, replacing expected: Data?) throws {
-        guard bytes.count <= Progress.maxBytes else { throw AppProblem("学習データが32 MBを超えます。") }
+        try Progress.checkSize(bytes.count, operation: "フォルダ保存")
         guard try read(url) == expected else {
             throw AppProblem("保存先が変更されました。もう一度同期してください。")
         }
-        try bytes.write(to: url, options: expected == nil ? .withoutOverwriting : .atomic)
+        if expected != nil {
+            try bytes.write(to: url, options: .atomic)
+        } else {
+            // Never publish a partial first file, and never replace a racing creator.
+            let staging = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
+            defer { try? FileManager.default.removeItem(at: staging) }
+            try bytes.write(to: staging, options: .withoutOverwriting)
+            try FileManager.default.moveItem(at: staging, to: url)
+        }
     }
 }

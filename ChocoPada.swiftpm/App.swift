@@ -41,11 +41,18 @@ enum Brand {
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
-            Desk(study:study)
+            Group {
+                if let issue = study.recovery {
+                    RecoveryView(study: study, issue: issue)
+                } else {
+                    Desk(study: study)
+                }
+            }
                 .preferredColorScheme(.light)
                 .tint(Color.royal)
                 .task { await study.boot() }
                 .onChange(of: phase) { _, phase in
+                    guard study.recovery == nil else { return }
                     if phase == .active {
                         if study.syncEnabled { Task { await study.sync() } }
                     } else {

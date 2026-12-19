@@ -2,7 +2,7 @@ import Foundation
 
 extension Study {
     func disconnectDrive() {
-        guard !syncing, drive != nil else { return }
+        guard recovery == nil, !syncing, drive != nil else { return }
         cloudTask?.cancel()
         drive = nil
         driveWarning = nil
@@ -12,7 +12,7 @@ extension Study {
     }
 
     func syncDrive(selecting folder: URL? = nil, choice: DriveAction? = nil) async {
-        guard !cloudEnabled, !syncing, !loading else { return }
+        guard recovery == nil, !cloudEnabled, !syncing, !loading else { return }
         guard conflict == nil || choice != nil else { return }
         guard writing == nil, !checking else { scheduleSync(); return }
         syncing = true
@@ -34,14 +34,16 @@ extension Study {
                 source = drive
             } else { return }
 
+            guard recovery == nil else { return }
             let initial = state.revision
             var (link, bytes) = try await driveFolder.read(source)
+            guard recovery == nil else { return }
             let incoming = try bytes.map { try Progress.decode($0, library: books) }
             if let incoming, incoming.revision == nil {
                 throw AppProblem("更新情報のないファイルです。「JSONを読み込む」で取り込んでください。")
             }
             var action = try DriveAction.decide(local: state.revision, remote: incoming?.revision,
-                                                anchor: link.anchor, creating: folder != nil)
+                                                anchor: store.syncAnchor(link.anchor), creating: folder != nil)
             if let choice, conflict != nil {
                 // A choice is valid for the exact pair shown in Settings only.
                 guard bytes == driveConflictBytes, state.revision == initial else {
@@ -75,9 +77,9 @@ extension Study {
                     state.modified = Date()
                 }
                 // Store this exact revision locally before advancing the folder.
-                let snapshot = try JSONEncoder().encode(state)
+                let snapshot = try state.encoded(for: "フォルダ保存")
                 do {
-                    try LocalStore.store(snapshot)
+                    try store.store(snapshot)
                     saved = true
                 } catch {
                     saved = false
@@ -85,18 +87,20 @@ extension Study {
                 }
                 let revision = state.revision
                 link = try await driveFolder.write(snapshot, to: link, replacing: bytes)
+                guard recovery == nil else { return }
                 link.anchor = revision
                 if state.revision != revision { resyncNeeded = true }
             case .unchanged:
                 link.anchor = state.revision
             }
             drive = link
+            store.finishComparison()
             conflict = nil
             driveConflictBytes = nil
             cloudText = "フォルダに保存済み"
         } catch {
             cloudText = drive == nil ? "フォルダを設定できませんでした" : "同期を保留中"
-            driveWarning = error.localizedDescription
+            driveWarning = LocalStore.message(error)
         }
     }
 }
