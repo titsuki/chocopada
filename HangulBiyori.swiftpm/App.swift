@@ -112,7 +112,7 @@ struct CardButton: ButtonStyle {
                                 study.stop()
                                 study.round.hideHint()
                                 if !study.state.keyboard && study.round.draft.isEmpty {
-                                    study.round.draft = String(study.answer.prefix(study.round.letter))
+                                    study.round.draft = SyllableRow(study.question.answer).spacedPrefix(study.round.letter)
                                 }
                                 study.state.keyboard.toggle()
                                 typing = study.state.keyboard
@@ -266,10 +266,15 @@ struct CardButton: ButtonStyle {
 
     private func tiles(_ small: Bool) -> some View {
         let r = study.round
-        let letters = study.answer
-        let typed = r.draft.syllables
-        let cursor = study.state.keyboard ? typed.count : r.letter
+        let answer = SyllableRow(study.question.answer)
+        let letters = answer.letters
+        let draft = study.state.keyboard ? SyllableRow(r.draft) : nil
+        let typed = draft?.letters ?? []
+        let cursor = draft?.letters.count ?? r.letter
+        let starts = r.shown ? answer.wordStarts : answer.visibleWordStarts(confirmed: r.letter, draft: draft)
         let width: CGFloat = small || letters.count > 12 ? 35 : 49
+        let wordGap = width * 0.5
+        let rowWidth = CGFloat(letters.count) * (width + 5) + CGFloat(starts.count) * wordGap + 2
         return ScrollViewReader { proxy in
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack(spacing:5) {
@@ -285,10 +290,11 @@ struct CardButton: ButtonStyle {
                             .background(done ? Color.green.opacity(0.10) : (focus ? Color.mist : Color.paper),in:RoundedRectangle(cornerRadius:10))
                             .overlay(RoundedRectangle(cornerRadius:10).stroke(focus ? Color.royal : Color.hair,lineWidth:focus ? 2 : 1))
                             .id(i)
+                            .padding(.leading, starts.contains(i) ? wordGap : 0)
                     }
                 }.padding(2)
             }.scrollBounceBehavior(.basedOnSize)
-                .frame(maxWidth:CGFloat(letters.count)*(width+5)+2)
+                .frame(maxWidth: rowWidth)
                 .onChange(of:cursor,initial:true) { _,v in proxy.scrollTo(min(v,letters.count-1),anchor:.center) }
         }.frame(height:width+9)
     }

@@ -15,6 +15,42 @@ extension String {
     }
 }
 
+// Spaces separate tiles without occupying a position in the graded answer.
+struct SyllableRow {
+    let letters: [Character]
+    let wordStarts: Set<Int>
+
+    init(_ text: String) {
+        var letters = [Character]()
+        var starts = Set<Int>()
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            let syllables = String(word).syllables
+            guard !syllables.isEmpty else { continue }
+            if !letters.isEmpty { starts.insert(letters.count) }
+            letters.append(contentsOf: syllables)
+        }
+        self.letters = letters
+        wordStarts = starts
+    }
+
+    func spacedPrefix(_ count: Int) -> String {
+        var text = ""
+        for i in letters.indices.prefix(count) {
+            if wordStarts.contains(i) { text.append(" ") }
+            text.append(letters[i])
+        }
+        return text
+    }
+
+    func visibleWordStarts(confirmed: Int, draft: SyllableRow?) -> Set<Int> {
+        var starts = wordStarts.filter { $0 < confirmed }
+        if let draft {
+            starts.formUnion(draft.wordStarts.filter { $0 >= confirmed && $0 < letters.count })
+        }
+        return starts
+    }
+}
+
 // The editor and v1 backups supply pairs of Korean text and a Japanese cue.
 struct PersonalLesson: Decodable {
     let title: String

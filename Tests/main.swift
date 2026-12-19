@@ -21,6 +21,25 @@ if CommandLine.arguments.contains("--resources-only") {
     exit(0)
 }
 let catalog = Catalog(bundled: library, progress: Progress.initial(library))
+let row = SyllableRow("  오늘은,  날씨가 좋아요! ")
+assert(row.letters == Array("오늘은날씨가좋아요"))
+assert(row.wordStarts == [3, 6])
+assert(row.visibleWordStarts(confirmed: 0, draft: nil).isEmpty)
+assert(row.visibleWordStarts(confirmed: 3, draft: nil).isEmpty)
+assert(row.visibleWordStarts(confirmed: 4, draft: nil) == [3])
+assert(row.visibleWordStarts(confirmed: 9, draft: nil) == [3, 6])
+assert(row.spacedPrefix(3) == "오늘은")
+assert(row.spacedPrefix(5) == "오늘은 날씨")
+assert(row.visibleWordStarts(confirmed: 0, draft: SyllableRow("오늘 은날")) == [2])
+assert(SyllableRow("안녕하세요").wordStarts.isEmpty)
+assert(SyllableRow("좋은 아침".decomposedStringWithCanonicalMapping).wordStarts == [2])
+for item in catalog.questions.values {
+    let layout = SyllableRow(item.answer)
+    assert(layout.letters == item.answer.syllables)
+    assert(item.matches(layout.spacedPrefix(layout.letters.count)))
+}
+print("OK: word gaps, partial reveal, keyboard draft, grading for all bundled questions")
+
 let clip = Question(id: "coffee", answer: "커피 한 잔 주세요.", prompt: "コーヒーを一杯ください。",
                     original: "커피 1잔 주세요.", start: 0.5, end: 2.8)
 let audioLesson = Lesson(id: "order", title: "注文", audioURL: "https://example.com/cafe.mp3", items: [clip])
