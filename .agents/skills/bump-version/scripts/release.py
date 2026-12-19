@@ -7,7 +7,7 @@ import subprocess
 
 MANIFEST = Path("ChocoPada.swiftpm/Package.swift")
 CHANGELOG = Path("CHANGELOG.md")
-TREE = "https://github.com/titsuki/ChocoPada-iPad/tree/"
+TREE = "https://github.com/titsuki/chocopada/tree/"
 GROUPS = ("Improvements", "Removals", "Additions", "Fixes")
 # Review with the migration tests when changing the Swift decoders.
 LEGACY_IMPORTS = "workbook schema 1 (integer), progress versions 1 and 2 (integers)"

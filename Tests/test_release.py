@@ -46,7 +46,7 @@ let package = Package(
         self.progress = self.manifest.with_name("Progress.swift")
         self.progress.write_text("static let currentVersion = SemanticVersion(2, 0, 0)\n")
         self.changelog = self.repo / "CHANGELOG.md"
-        self.git("init", "-q", "-b", "master")
+        self.git("init", "-q", "-b", "main")
         self.git("add", str(PACKAGE))
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.org",
                  "-c", "commit.gpgsign=false", "commit", "-qm", "Initial version")
@@ -74,7 +74,7 @@ let package = Package(
         self.helper("check", "1.0.1", error="Write the release notes")
         draft = self.changelog.read_text()
         self.assertIn(COMPATIBILITY, draft)
-        self.assertIn("https://github.com/titsuki/ChocoPada-iPad/tree/1.0.1", draft)
+        self.assertIn("https://github.com/titsuki/chocopada/tree/1.0.1", draft)
         self.changelog.write_text(draft.replace("None.", "Improve practice.", 1))
         self.assertEqual(self.helper("check", "1.0.1"), "1.0.1")
         notes = self.helper("notes", "1.0.1")
@@ -88,7 +88,7 @@ let package = Package(
         self.assertFalse(self.changelog.exists())
         self.assertEqual(self.manifest.read_text(), self.original)
         header = "# New in 1.0.0:\n\nFirst release.\n\n"
-        footer = "\n\nhttps://github.com/titsuki/ChocoPada-iPad/tree/1.0.0\n"
+        footer = "\n\nhttps://github.com/titsuki/chocopada/tree/1.0.0\n"
         self.changelog.write_text(header + COMPATIBILITY + footer)
         self.assertEqual(self.helper("check", "1.0.0"), "1.0.0")
         self.assertEqual(self.helper("notes"), "First release.\n\n" + COMPATIBILITY)
@@ -101,6 +101,15 @@ let package = Package(
                 self.changelog.write_text(header + invalid + footer)
                 self.helper("check", "1.0.0", error="Compatibility")
                 self.helper("notes", error="Compatibility")
+
+    def test_rejects_tree_url_for_another_repository(self):
+        self.changelog.write_text(
+            "# New in 1.0.0:\n\nFirst release.\n\n" + COMPATIBILITY
+            + "\n\nhttps://github.com/titsuki/other/tree/1.0.0\n"
+        )
+        for action in ("check", "notes"):
+            with self.subTest(action=action):
+                self.helper(action, "1.0.0", error="Expected the tree URL for 1.0.0")
 
     def test_compatibility_tracks_source_changes(self):
         self.manifest.write_text(self.original.replace("17.0", "18.1"))
@@ -123,7 +132,7 @@ let package = Package(
         self.assertFalse(self.changelog.exists())
 
     def test_preserve_previous_release(self):
-        old = "# New in 1.0.0:\n\nFirst release.\n\nhttps://github.com/titsuki/ChocoPada-iPad/tree/1.0.0\n"
+        old = "# New in 1.0.0:\n\nFirst release.\n\nhttps://github.com/titsuki/chocopada/tree/1.0.0\n"
         self.changelog.write_text(old)
         self.git("tag", "1.0.0")
         self.git("switch", "-c", "bump-1.1.0")
