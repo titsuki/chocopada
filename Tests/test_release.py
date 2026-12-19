@@ -11,7 +11,7 @@ HELPER = ROOT / ".agents/skills/bump-version/scripts/release.py"
 PACKAGE = Path("ChocoPada.swiftpm/Package.swift")
 COMPATIBILITY = """## Compatibility
 
-- Workbook schemas: 1.0.0
+- Workbook schemas: 1.x.x (new workbooks: 1.0.0)
 - Progress format: 2.0.0
 - Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
 - Minimum iPadOS: 17.0"""
@@ -94,6 +94,7 @@ let package = Package(
         self.assertEqual(self.helper("notes"), "First release.\n\n" + COMPATIBILITY)
         for invalid in ("", COMPATIBILITY.replace("17.0", "16.0"),
                         COMPATIBILITY.replace("2.0.0", "1.0.0"),
+                        COMPATIBILITY.replace("1.x.x", "1.0.0"),
                         COMPATIBILITY.replace("1.0.0", "1.1.0"),
                         COMPATIBILITY.replace("1 and 2", "1")):
             with self.subTest(section=invalid):
@@ -108,7 +109,11 @@ let package = Package(
                                  "    SemanticVersion(1, 0, 0), currentSchema,\n]\n")
         self.progress.write_text("static let currentVersion = SemanticVersion(2, 1, 0)\n")
         expected = COMPATIBILITY.replace("17.0", "18.1").replace("2.0.0", "2.1.0")
-        self.assertEqual(self.helper("compatibility"), expected.replace("1.0.0", "1.0.0, 1.1.0"))
+        self.assertEqual(self.helper("compatibility"), expected.replace("1.0.0", "1.1.0"))
+        self.workbook.write_text(self.workbook.read_text().replace("SemanticVersion(1, 1, 0)",
+                                                                   "SemanticVersion(2, 0, 0)"))
+        self.assertEqual(self.helper("compatibility"),
+                         expected.replace("1.x.x", "1.x.x, 2.x.x").replace("1.0.0", "2.0.0"))
 
     def test_unknown_schema_list_does_not_modify_files(self):
         self.workbook.write_text(self.workbook.read_text().replace("[currentSchema]", "[unknown]"))

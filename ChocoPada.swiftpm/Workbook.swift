@@ -104,7 +104,9 @@ struct Lesson: Codable, Identifiable {
 struct Workbook: Codable, Identifiable {
     // Format for newly authored workbooks. Each title has its own revision (version).
     static let currentSchema = SemanticVersion(1, 0, 0)
+    // Published definitions. Readers accept compatible additions within each major.
     static let supportedSchemas = [currentSchema]
+    private static let supportedMajors = Set(supportedSchemas.map(\.major))
 
     let schema: SemanticVersion
     let id: String
@@ -139,8 +141,8 @@ struct Workbook: Codable, Identifiable {
     }
 
     private static func checkSchema(_ schema: SemanticVersion) throws {
-        guard supportedSchemas.contains(schema) else {
-            let supported = supportedSchemas.map(\.description).joined(separator: "、")
+        guard supportedMajors.contains(schema.major) else {
+            let supported = supportedMajors.sorted().map { "\($0).x.x" }.joined(separator: "、")
             throw AppProblem("問題集のスキーマ \(schema) には対応していません。このアプリの対応スキーマは \(supported) です。")
         }
     }

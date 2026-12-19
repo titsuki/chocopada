@@ -56,7 +56,9 @@ class WorkbookSchemaTests(unittest.TestCase):
         validator.validate(pack)
         for revision in [1, "1", "1.0", "1.2.3.4", "1.01.0", "1.0.-1", "0.0.0", "v1.0.0"]:
             self.assertFalse(validator.is_valid({**pack, "version": revision}))
-        for change in [dict(schema=1), dict(schema="1.0.1"), dict(lessons=[])]:
+        # The published definition describes exactly 1.0.0. The app's broader
+        # read compatibility is tested separately in main.swift.
+        for change in [dict(schema=1), dict(schema="1.0.1"), dict(schema="1.1.0"), dict(lessons=[])]:
             self.assertFalse(validator.is_valid({**pack, **change}))
         question.update(start=0, end=1.5)
         self.assertFalse(validator.is_valid(pack))

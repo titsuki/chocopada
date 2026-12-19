@@ -102,6 +102,9 @@ import UniformTypeIdentifiers
 
     private func preview(_ pack: Workbook) -> String {
         var text = pack.title + "\n" + details(pack)
+        if !Workbook.supportedSchemas.contains(pack.schema) {
+            text += "\nこのアプリが対応していない項目は、保存や書き出しの際に失われます。元のJSONを保管してください。"
+        }
         if let current = study.catalog.packs.first(where: { $0.id == pack.id }) {
             text += "\n「\(current.title)」 v\(current.version) を置き換えます。問題の構成や答えが変わるレッスンは最初からになります。"
         }

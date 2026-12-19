@@ -61,9 +61,11 @@ def compatibility(manifest):
     versions = [current if s == "currentSchema" else s for s in versions]
     if current not in versions or not all(re.fullmatch(VERSION, v) for v in versions):
         raise ValueError("Cannot determine supportedSchemas for Compatibility.")
+    majors = sorted({number(v)[0] for v in versions})
+    readable = ", ".join(f"{major}.x.x" for major in majors)
     return (
         "## Compatibility\n\n"
-        f"- Workbook schemas: {', '.join(versions)}\n"
+        f"- Workbook schemas: {readable} (new workbooks: {current})\n"
         f"- Progress format: {saved}\n"
         f"- Legacy imports: {LEGACY_IMPORTS}\n"
         f"- Minimum iPadOS: {minimum}"

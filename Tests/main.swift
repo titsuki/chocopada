@@ -232,11 +232,33 @@ do {
     fatalError("Accepted an unsupported workbook schema")
 } catch let error as AppProblem {
     assert(error.reason.contains("スキーマ \(future)"))
+    assert(error.reason.contains("1.x.x"))
 }
-var malformed = try JSONSerialization.jsonObject(with: encoder.encode(copy)) as! [String: Any]
 try JSONSerialization.data(withJSONObject: oldPacks[0]).write(to: export)
 let oldBook = try Workbook.read(export)
 assert(oldBook.schema == v1 && oldBook.version == SemanticVersion(7, 0, 0))
+// Later minor and patch schemas can add optional fields. Keep the declared
+// schema through installation, backup restore and workbook export.
+for schema in [SemanticVersion(1, 0, 1), SemanticVersion(1, 1, 0), SemanticVersion(1, 10, 2)] {
+    var compatible = try JSONSerialization.jsonObject(with: encoder.encode(audioPack)) as! [String: Any]
+    compatible["schema"] = schema.description
+    compatible["extraMetadata"] = ["author": "test"]
+    try JSONSerialization.data(withJSONObject: compatible).write(to: export)
+    let imported = try Workbook.read(export)
+    assert(imported.schema == schema && imported.version == v1)
+    var progress = Progress.initial([])
+    try progress.install(imported, bundled: [])
+    let restored = try Progress.decode(encoder.encode(progress), library: [])
+    try encoder.encode(restored.installed!.first!).write(to: export)
+    let exported = try Workbook.read(export)
+    assert(exported.schema == schema && exported.version == v1)
+    assert(exported.lessons[0].items[0].answer == clip.answer)
+
+    compatible["lessons"] = []
+    try JSONSerialization.data(withJSONObject: compatible).write(to: export)
+    rejects { _ = try Workbook.read(export) }
+}
+var malformed = try JSONSerialization.jsonObject(with: encoder.encode(copy)) as! [String: Any]
 let invalidVersions: [Any?] = [nil, NSNull(), "1", "1.0", "01.0.0", "1.00.0", "1.0.-1", "1.0.0.0",
                                "1.0.0-beta", "+1.0.0", "1.0.0 ", "0.0.0", 0, -1, 1.5, true]
 for invalid in invalidVersions {
@@ -245,7 +267,7 @@ for invalid in invalidVersions {
     rejects { _ = try Workbook.read(export) }
 }
 malformed["version"] = "1.0.1"
-for invalid in invalidVersions + ["1.0.1", "1.1.0", "2.0.0"] {
+for invalid in invalidVersions + ["0.9.0", "2.0.0", "2.1.0"] {
     malformed["schema"] = invalid
     try JSONSerialization.data(withJSONObject: malformed).write(to: export)
     rejects { _ = try Workbook.read(export) }
