@@ -9,6 +9,12 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / ".agents/skills/bump-version/scripts/release.py"
 PACKAGE = Path("ChocoPada.swiftpm/Package.swift")
+COMPATIBILITY = """## Compatibility
+
+- Workbook schemas: 1.0.0
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0"""
 
 
 class ReleaseTests(unittest.TestCase):
@@ -34,6 +40,11 @@ let package = Package(
 )
 '''
         self.manifest.write_text(self.original)
+        self.workbook = self.manifest.with_name("Workbook.swift")
+        self.workbook.write_text("static let currentSchema = SemanticVersion(1, 0, 0)\n"
+                                 "static let supportedSchemas = [currentSchema]\n")
+        self.progress = self.manifest.with_name("Progress.swift")
+        self.progress.write_text("static let currentVersion = SemanticVersion(2, 0, 0)\n")
         self.changelog = self.repo / "CHANGELOG.md"
         self.git("init", "-q", "-b", "master")
         self.git("add", str(PACKAGE))
@@ -62,12 +73,49 @@ let package = Package(
         self.assertEqual(self.manifest.read_text(), expected)
         self.helper("check", "1.0.1", error="Write the release notes")
         draft = self.changelog.read_text()
+        self.assertIn(COMPATIBILITY, draft)
         self.assertIn("https://github.com/titsuki/ChocoPada-iPad/tree/1.0.1", draft)
         self.changelog.write_text(draft.replace("None.", "Improve practice.", 1))
         self.assertEqual(self.helper("check", "1.0.1"), "1.0.1")
-        self.assertIn("Improve practice.", self.helper("notes", "1.0.1"))
+        notes = self.helper("notes", "1.0.1")
+        self.assertIn("Improve practice.", notes)
+        self.assertTrue(notes.endswith(COMPATIBILITY))
         self.helper("prepare", "1.0.1", error="higher than")
         self.assertEqual(self.manifest.read_text(), expected)
+
+    def test_compatibility_for_existing_version(self):
+        self.assertEqual(self.helper("compatibility"), COMPATIBILITY)
+        self.assertFalse(self.changelog.exists())
+        self.assertEqual(self.manifest.read_text(), self.original)
+        header = "# New in 1.0.0:\n\nFirst release.\n\n"
+        footer = "\n\nhttps://github.com/titsuki/ChocoPada-iPad/tree/1.0.0\n"
+        self.changelog.write_text(header + COMPATIBILITY + footer)
+        self.assertEqual(self.helper("check", "1.0.0"), "1.0.0")
+        self.assertEqual(self.helper("notes"), "First release.\n\n" + COMPATIBILITY)
+        for invalid in ("", COMPATIBILITY.replace("17.0", "16.0"),
+                        COMPATIBILITY.replace("2.0.0", "1.0.0"),
+                        COMPATIBILITY.replace("1.0.0", "1.1.0"),
+                        COMPATIBILITY.replace("1 and 2", "1")):
+            with self.subTest(section=invalid):
+                self.changelog.write_text(header + invalid + footer)
+                self.helper("check", "1.0.0", error="Compatibility")
+                self.helper("notes", error="Compatibility")
+
+    def test_compatibility_tracks_source_changes(self):
+        self.manifest.write_text(self.original.replace("17.0", "18.1"))
+        self.workbook.write_text("static let currentSchema = SemanticVersion(1, 1, 0)\n"
+                                 "static let supportedSchemas = [\n"
+                                 "    SemanticVersion(1, 0, 0), currentSchema,\n]\n")
+        self.progress.write_text("static let currentVersion = SemanticVersion(2, 1, 0)\n")
+        expected = COMPATIBILITY.replace("17.0", "18.1").replace("2.0.0", "2.1.0")
+        self.assertEqual(self.helper("compatibility"), expected.replace("1.0.0", "1.0.0, 1.1.0"))
+
+    def test_unknown_schema_list_does_not_modify_files(self):
+        self.workbook.write_text(self.workbook.read_text().replace("[currentSchema]", "[unknown]"))
+        self.git("switch", "-c", "bump-1.0.1")
+        self.helper("prepare", "1.0.1", error="supportedSchemas")
+        self.assertEqual(self.manifest.read_text(), self.original)
+        self.assertFalse(self.changelog.exists())
 
     def test_preserve_previous_release(self):
         old = "# New in 1.0.0:\n\nFirst release.\n\nhttps://github.com/titsuki/ChocoPada-iPad/tree/1.0.0\n"

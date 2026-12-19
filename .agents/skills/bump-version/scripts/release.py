@@ -9,8 +9,11 @@ MANIFEST = Path("ChocoPada.swiftpm/Package.swift")
 CHANGELOG = Path("CHANGELOG.md")
 TREE = "https://github.com/titsuki/ChocoPada-iPad/tree/"
 GROUPS = ("Improvements", "Removals", "Additions", "Fixes")
+# Review with the migration tests when changing the Swift decoders.
+LEGACY_IMPORTS = "workbook schema 1 (integer), progress versions 1 and 2 (integers)"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+SWIFT_VERSION = rf"SemanticVersion\(\s*({NUMBER})\s*,\s*({NUMBER})\s*,\s*({NUMBER})\s*\)"
 APP = re.compile(r"^(?P<indent>[ \t]*)\.iOSApplication\(\s*$.*?^(?P=indent)\),?[ \t]*$", re.M | re.S)
 
 
@@ -36,7 +39,38 @@ def read_versions():
     return field("displayVersion", VERSION), field("bundleVersion", NUMBER)
 
 
-def read_entry(version, changelog):
+def compatibility(manifest):
+    workbook = MANIFEST.with_name("Workbook.swift").read_text(encoding="utf-8")
+    progress = MANIFEST.with_name("Progress.swift").read_text(encoding="utf-8")
+
+    def extract(source, pattern, name):
+        matches = re.findall(pattern, source, re.M)
+        if len(matches) != 1:
+            raise ValueError(f"Cannot determine {name} for Compatibility.")
+        return matches[0]
+
+    def declaration(source, name, value):
+        return extract(source, rf"^\s*static let {name}\s*=\s*{value}[ \t]*(?://.*)?$", name)
+
+    minimum = extract(manifest, r'^\s*platforms\s*:\s*\[\s*\.iOS\("(\d+(?:\.\d+)*)"\)', "minimum iPadOS")
+    current = ".".join(declaration(workbook, "currentSchema", SWIFT_VERSION))
+    saved = ".".join(declaration(progress, "currentVersion", SWIFT_VERSION))
+    schemas = declaration(workbook, "supportedSchemas", r"\[([^\]]+)\]")
+    schemas = re.sub(SWIFT_VERSION, r"\1.\2.\3", schemas)
+    versions = [s.strip() for s in schemas.strip().removesuffix(",").split(",")]
+    versions = [current if s == "currentSchema" else s for s in versions]
+    if current not in versions or not all(re.fullmatch(VERSION, v) for v in versions):
+        raise ValueError("Cannot determine supportedSchemas for Compatibility.")
+    return (
+        "## Compatibility\n\n"
+        f"- Workbook schemas: {', '.join(versions)}\n"
+        f"- Progress format: {saved}\n"
+        f"- Legacy imports: {LEGACY_IMPORTS}\n"
+        f"- Minimum iPadOS: {minimum}"
+    )
+
+
+def read_entry(version, changelog, expected_compatibility=None):
     entries = re.split(r"(?=^# New in )", changelog, flags=re.M)
     entries = [entry.strip() for entry in entries if entry.strip()]
     if not entries or entries[0].splitlines()[0] != f"# New in {version}:":
@@ -51,12 +85,16 @@ def read_entry(version, changelog):
             raise ValueError(f"Expected the tree URL for {current}.")
         previous = current
     notes = entries[0].split("\n", 1)[1].rsplit("\n", 1)[0].strip()
-    if notes.startswith("+ "):
-        if re.findall(r"^\+ (.+):$", notes, re.M) != list(GROUPS):
+    section = re.search(r"^## Compatibility$", notes, re.M)
+    if expected_compatibility and (not section or notes[section.start():] != expected_compatibility):
+        raise ValueError("Missing or outdated Compatibility section. Run release.py compatibility.")
+    changes = notes[:section.start()].rstrip() if section else notes
+    if changes.startswith("+ "):
+        if re.findall(r"^\+ (.+):$", changes, re.M) != list(GROUPS):
             raise ValueError("Expected changelog groups in order: " + ", ".join(GROUPS))
-        if not re.search(r"^    \+ (?!None\.$).+", notes, re.M):
+        if not re.search(r"^    \+ (?!None\.$).+", changes, re.M):
             raise ValueError("Write the release notes in CHANGELOG.md before continuing.")
-    elif not notes:
+    elif not changes:
         raise ValueError("Write the release notes in CHANGELOG.md before continuing.")
     return notes
 
@@ -78,7 +116,8 @@ def prepare(display, build, changelog, target):
         raise ValueError("Check the current release tag and choose a higher version.")
 
     groups = "\n".join(f"+ {group}:\n    + None." for group in GROUPS)
-    updated = f"# New in {target}:\n\n{groups}\n\n{TREE}{target}\n"
+    details = compatibility(display.string)
+    updated = f"# New in {target}:\n\n{groups}\n\n{details}\n\n{TREE}{target}\n"
     if changelog:
         updated += "\n" + changelog
 
@@ -93,7 +132,7 @@ def prepare(display, build, changelog, target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "prepare", "notes"))
+    parser.add_argument("action", choices=("check", "prepare", "notes", "compatibility"))
     parser.add_argument("version", nargs="?")
     args = parser.parse_args()
     try:
@@ -104,11 +143,17 @@ def main():
         if args.action != "prepare" and args.version is not None and args.version != current:
             parser.error(f"Expected {args.version}, found {current}.")
 
+        if args.action == "compatibility":
+            print(compatibility(display.string))
+            return
+
+        # The previous release may predate this section or support different formats.
+        releasing = args.action == "notes" or (args.action == "check" and args.version is not None)
         changelog = notes = ""
         if CHANGELOG.exists():
             changelog = CHANGELOG.read_text(encoding="utf-8")
-            notes = read_entry(current, changelog)
-        elif args.action == "notes" or (args.action == "check" and args.version):
+            notes = read_entry(current, changelog, compatibility(display.string) if releasing else None)
+        elif releasing:
             parser.error("Write the release notes in CHANGELOG.md before continuing.")
 
         if args.action == "prepare":
