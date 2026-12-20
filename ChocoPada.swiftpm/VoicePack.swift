@@ -11,11 +11,11 @@ struct VoiceManifest: Decodable, Sendable {
     let phrases: [Phrase]
     let dates, counts: [String: String]
 
-    var files: Set<String> {
+    nonisolated var files: Set<String> {
         Set(phrases.map(\.audio)).union(dates.values).union(counts.values)
     }
 
-    static func parse(_ data: Data) throws -> Self {
+    nonisolated static func parse(_ data: Data) throws -> Self {
         let invalid = VoiceError("voice.json の形式、台詞、日付、ファイル名を確認してください。")
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               object["kind"] as? String == "chocopada.home-voice" else {
@@ -56,7 +56,7 @@ struct VoiceManifest: Decodable, Sendable {
 
 struct VoiceError: LocalizedError, Sendable {
     let reason: String
-    init(_ reason: String) { self.reason = reason }
+    nonisolated init(_ reason: String) { self.reason = reason }
     var errorDescription: String? { reason }
 }
 
@@ -70,11 +70,13 @@ struct VoicePack: Identifiable, Sendable {
 }
 
 struct VoiceStore: Sendable {
-    static let local = VoiceStore(root: FileManager.default.urls(for: .applicationSupportDirectory,
-                                                               in: .userDomainMask)[0].appendingPathComponent("HomeVoices"))
+    // VoiceSettings imports on a detached task, including with MainActor as the default isolation.
+    nonisolated static let local = VoiceStore(root: FileManager.default.urls(
+        for: .applicationSupportDirectory, in: .userDomainMask
+    )[0].appendingPathComponent("HomeVoices"))
     let root: URL
 
-    private func read(_ url: URL, limit: Int) throws -> Data {
+    nonisolated private func read(_ url: URL, limit: Int) throws -> Data {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               let size = attributes[.size] as? NSNumber, size.intValue > 0, size.intValue <= limit else {
@@ -88,7 +90,7 @@ struct VoiceStore: Sendable {
         return bytes
     }
 
-    func load(_ key: String) -> VoicePack? {
+    nonisolated func load(_ key: String) -> VoicePack? {
         guard UUID(uuidString: key) != nil else { return nil }
         let folder = root.appendingPathComponent(key)
         guard let data = try? read(folder.appendingPathComponent("voice.json"), limit: 512 * 1024),
@@ -96,7 +98,7 @@ struct VoiceStore: Sendable {
         return VoicePack(directory: folder, manifest: manifest)
     }
 
-    func installed() -> [VoicePack] {
+    nonisolated func installed() -> [VoicePack] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
         return names.compactMap(load).sorted { $0.manifest.title < $1.manifest.title }
     }
@@ -107,7 +109,7 @@ struct VoiceStore: Sendable {
     }
 
     // Only copy regular files named in the manifest. A failed import never replaces a working pack.
-    func install(from folder: URL, validate: (URL) throws -> Void) throws -> VoicePack {
+    nonisolated func install(from folder: URL, validate: (URL) throws -> Void) throws -> VoicePack {
         let manager = FileManager.default
         let data = try read(folder.appendingPathComponent("voice.json"), limit: 512 * 1024)
         let manifest = try VoiceManifest.parse(data)
