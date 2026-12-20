@@ -1,3 +1,24 @@
+# New in 1.1.2:
+
++ Improvements:
+    + The README now shows how to write consecutive syllables in a short demo. [d338a76] [cef338e]
++ Removals:
+    + None.
++ Additions:
+    + None.
++ Fixes:
+    + If you edit a record and restart the app during a sync conflict, the app still waits for you to choose which copy to keep. Retrying a completed upload leaves matching records unchanged. [c3cd178]
+    + Workbook exports now omit indentation when needed to fit the 4 MiB import limit. The app checks that it can read the same content back and warns you before deletion if it cannot create a reusable copy. [48100f5]
+
+## Compatibility
+
+- Workbook schemas: 1.x.x (new workbooks: 1.0.0)
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0
+
+https://github.com/titsuki/chocopada/tree/1.1.2
+
 # New in 1.1.1:
 
 + Improvements:
