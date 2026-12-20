@@ -1,3 +1,23 @@
+# New in 1.1.1:
+
++ Improvements:
+    + None.
++ Removals:
+    + None.
++ Additions:
+    + None.
++ Fixes:
+    + Settings now shows the installed app version at the top of the screen. [35cdb9b]
+
+## Compatibility
+
+- Workbook schemas: 1.x.x (new workbooks: 1.0.0)
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0
+
+https://github.com/titsuki/chocopada/tree/1.1.1
+
 # New in 1.1.0:
 
 + Improvements:

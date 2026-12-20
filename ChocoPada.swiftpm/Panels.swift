@@ -278,6 +278,8 @@ import UniformTypeIdentifiers
 }
 
 @MainActor struct Preferences: View {
+    private static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "不明"
+
     @ObservedObject var study: Study
     @State private var file: BackupFile?
     @State private var importing = false
@@ -299,6 +301,7 @@ import UniformTypeIdentifiers
 
     var body: some View {
         Form {
+            LabeledContent("アプリのバージョン", value: Self.appVersion)
             Section("書き取り") {
                 Toggle("Apple Pencilのみで書く",isOn:bind(\.pen))
                 Picker("ペンを離してから判定まで",selection:bind(\.delay)) {
