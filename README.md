@@ -1,19 +1,25 @@
-# ちょこっとパダスギ（iPad）
+<h1 align="center">
+  <img src="ChocoPada.swiftpm/Resources/ChocoPada.png" width="88" height="88" alt="ヘッドホンをつけた板チョコと「받아」"><br>
+  ちょこっとパダスギ
+</h1>
 
-<img src="ChocoPada.swiftpm/Resources/ChocoPada.png" width="100" height="100" alt="ヘッドホンをつけた板チョコと「받아」">
+<p align="center">
+  <strong>毎日ちょこっと、韓国語を聴いて書く。</strong><br>
+  認識を待たずに、左、右、また左。
+</p>
 
-**毎日ちょこっと、韓国語を聴いて書く。**
+<p align="center">
+  <a href="docs/chocopada-demo.mp4"><img src="docs/chocopada-demo.gif" width="416" alt="ちょこパダの操作イメージ。ホームから書き取りに進み、左右のマスに交互に5文字を書いて正解する様子"></a>
+</p>
 
-「안녕하세요」を聴いたら、左のマスに「안」、右に「녕」、また左に「하」。前の文字の認識を待たずに、次の文字を書き始められます。
+<p align="center">
+  <a href="docs/chocopada-demo.mp4">音声付きで見る（15秒・MP4）</a><br>
+  <sub>画面と認識時間はデモ用のイメージです。</sub>
+</p>
 
-<a href="docs/chocopada-demo.mp4"><img src="docs/chocopada-demo.gif" width="416" alt="ちょこパダの操作イメージ。ホームから書き取りに進み、左右のマスに交互に5文字を書いて正解する様子"></a>
+## はじめに
 
-[音声付きで見る（15秒・MP4）](docs/chocopada-demo.mp4)
-画面と認識時間はデモ用のイメージです。
-
-愛称は「ちょこパダ」、英字名は「ChocoPada」です。プロジェクトは `ChocoPada-iPad`、Swiftパッケージは `ChocoPada.swiftpm` です。Bundle ID は `app.chocopada.pencil.local` です。
-
-iPadOS 17以上のSwift Playgroundsで `ChocoPada.swiftpm` を開いて実行します。旧版から移る場合は、先に下記の手順で学習記録をバックアップしてください。
+ちょこパダ（ChocoPada）は、iPadで韓国語の書き取りを練習するアプリです。iPadOS 17以上のSwift Playgroundsで `ChocoPada.swiftpm` を開いて実行します。旧版から移る場合は、先に[学習記録をバックアップ](#旧版からの引き継ぎ)してください。
 
 ## ホーム
 
@@ -52,6 +58,8 @@ iPadOS 17以上のSwift Playgroundsで `ChocoPada.swiftpm` を開いて実行し
 3つの項目は `phrases: []`、`dates: {}`、`counts: {}` のように空にできますが、全体で1件以上の音声が必要です。複数パックを混ぜず、選択中の1パックを使います。ファイルはフォルダ直下に置き、名前には英小文字・数字・ハイフン・下線を使います。サブフォルダ、リンク、URL は指定できません。JSON は512 KiB以内、WAV または M4A は1件30秒・2 MiB以内、音声の合計は128 MiB以内です。
 
 ## 書き取り
+
+「안녕하세요」を聴いたら、左のマスに「안」、右に「녕」、また左に「하」。前の文字の認識を待たずに、次の文字を書き始められます。
 
 「ヒント」を押すと今の1文字だけが表示され、「ヒントを隠す」で消せます。次の文字に進むと自動で消えます。一度でもヒントを使った問題は、隠してから正解しても復習リストに入ります。
 
@@ -208,6 +216,8 @@ MP3の取得や再生に失敗したときは、iPadが `answer` を韓国語で
 - アプリに同梱する場合は `ChocoPada.swiftpm/Resources/` に `*.pack.json` として置きます。同梱版を差し替える際も版番号を上げてください。端末で追加した同じIDの版がある場合はそちらを優先します。
 
 ## 開発時の確認
+
+プロジェクトは `ChocoPada-iPad`、Swiftパッケージは `ChocoPada.swiftpm` です。Bundle ID は `app.chocopada.pencil.local` です。
 
 問題集の形式を変更するときは、新しい版の `Schemas/workbook-vX.Y.Z.schema.json` を追加します。各定義はその版だけを検証します。同じメジャー内で追加する項目は、旧アプリが無視しても学習できる任意項目に限ります。必須項目の追加や既存項目の意味の変更ではメジャーを上げます。
 
