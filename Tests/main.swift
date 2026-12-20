@@ -423,7 +423,9 @@ let personal = user.installed!.first!
 assert(user.current == created && user.authored?.contains(personal.id) == true)
 let export = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pack.json")
 defer { try? FileManager.default.removeItem(at: export) }
-try encoder.encode(personal).write(to: export)
+let personalData = try personal.exportData()
+assert(personalData.contains(0x0A)) // Keep human-readable formatting when it fits.
+try personalData.write(to: export)
 let copy = try Workbook.read(export)
 assert(copy.schema == Workbook.currentSchema && copy.version == v1)
 assert(copy.id == personal.id && copy.lessons[0].items[0].answer == "하나")
@@ -461,7 +463,7 @@ for schema in [SemanticVersion(1, 0, 1), SemanticVersion(1, 1, 0), SemanticVersi
     var progress = Progress.initial([])
     try progress.install(imported, bundled: [])
     let restored = try Progress.decode(encoder.encode(progress), library: [])
-    try encoder.encode(restored.installed!.first!).write(to: export)
+    try restored.installed!.first!.exportData().write(to: export)
     let exported = try Workbook.read(export)
     assert(exported.schema == schema && exported.version == v1)
     assert(exported.lessons[0].items[0].answer == clip.answer)
@@ -490,6 +492,59 @@ assert(user.current.isEmpty && user.authored?.isEmpty == true)
 try Data("{}".utf8).write(to: export)
 rejects { _ = try Workbook.read(export) }
 print("OK: editor, workbook file round trip, removal, malformed JSON")
+
+func checkWorkbookExport() throws {
+    // Fill a real note, not trailing JSON whitespace that disappears when encoded.
+    let limit = 4 * 1024 * 1024
+    func fixture(legacy: Bool) -> Data {
+        let version = legacy ? "1" : #""1.0.0""#
+        let header = #"{"schema":\#(version),"version":\#(version),"id":"v10","title":"練習","lessons":["#
+        let lesson = #"{"id":"l","title":"注文","items":[{"id":"a","answer":"물","prompt":"水","note":"注記/"#
+        let tail = #""},{"id":"b","answer":"커피","prompt":"珈琲","original":"커피!"}]}]}"#
+        var data = Data((header + lesson).utf8)
+        data.append(Data(repeating: 0x78, count: limit - data.count - tail.utf8.count))
+        data.append(contentsOf: tail.utf8)
+        return data
+    }
+
+    let input = fixture(legacy: false)
+    try input.write(to: export)
+    let source = try Workbook.read(export)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    let pretty = try encoder.encode(source)
+    assert(input.count == limit && pretty.count > limit)
+    let data = try source.exportData()
+    assert(data.count == limit)
+    try data.write(to: export)
+    let reopened = try Workbook.read(export)
+    var target = Progress.initial([])
+    try target.install(reopened, bundled: [])
+    assert(target.installed == [source])
+    let questions = Catalog(bundled: [], progress: target).questions
+    assert(questions.count == source.count)
+    for lesson in source.lessons {
+        for item in lesson.items {
+            assert(questions[QuestionRef(source.key(for: lesson), item.id)] == item)
+        }
+    }
+
+    try (input + Data([0x20])).write(to: export)
+    rejects { _ = try Workbook.read(export) }
+    // Expanding integer versions to strings overflows even the compact encoding.
+    try fixture(legacy: true).write(to: export)
+    let legacy = try Workbook.read(export)
+    do {
+        _ = try legacy.exportData()
+        fatalError("Exported a workbook that exceeds the import limit")
+    } catch let error as AppProblem {
+        assert(error.reason.contains("4 MiB"))
+    }
+    let invalid = Workbook(schema: v1, id: "bad", version: v1, title: "test", lessons: [invalidLesson])
+    rejects { _ = try invalid.exportData() }
+    print("OK: V10 workbook round trip, pretty \(pretty.count) bytes, compact \(data.count) bytes, overflow and validation")
+}
+try checkWorkbookExport()
 
 let anchor = UUID(), local = UUID(), remote = UUID()
 func checkSync(_ from: UUID?, _ to: UUID?, since base: UUID?, creating: Bool = false, expect: DriveAction) throws {

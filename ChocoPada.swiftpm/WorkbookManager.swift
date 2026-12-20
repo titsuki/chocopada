@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
     @State private var importing = false
     @State private var incoming: Workbook?
     @State private var removing: Workbook?
+    @State private var removalWarning = ""
     @State private var status = ""
     @State private var exporting = false
     @State private var filename = ""
@@ -32,14 +33,12 @@ import UniformTypeIdentifiers
                         Menu {
                             Button {
                                 do {
-                                    let encoder = JSONEncoder()
-                                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-                                    file = BackupFile(try encoder.encode(pack))
+                                    file = BackupFile(try pack.exportData())
                                     filename = pack.id + ".pack.json"
                                     exporting = true
-                                } catch { status = error.localizedDescription }
+                                } catch { exportFailed(error) }
                             } label: { Label("JSONを書き出す", systemImage: "square.and.arrow.up") }
-                            Button(role: .destructive) { removing = pack } label: {
+                            Button(role: .destructive) { confirmRemoval(pack) } label: {
                                 Label("削除", systemImage: "trash")
                             }
                         } label: {
@@ -63,7 +62,7 @@ import UniformTypeIdentifiers
                       defaultFilename: filename) { result in
             switch result {
             case .success: status = "問題集を書き出しました。"
-            case .failure(let error): status = error.localizedDescription
+            case .failure(let error): exportFailed(error)
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
@@ -88,8 +87,22 @@ import UniformTypeIdentifiers
             }
             Button("キャンセル", role: .cancel) {}
         } message: { pack in
-            Text("「\(pack.title)」の途中経過・最高点と該当する復習問題を削除します。学習カレンダーは残ります。")
+            Text("\(removalWarning)\n\n「\(pack.title)」の途中経過・最高点と該当する復習問題を削除します。学習カレンダーは残ります。")
         }
+    }
+
+    private func exportFailed(_ error: Error) {
+        status = "問題集を書き出せませんでした。\(error.localizedDescription) 再利用する場合は削除しないでください。"
+    }
+
+    private func confirmRemoval(_ pack: Workbook) {
+        do {
+            _ = try pack.exportData()
+            removalWarning = "再利用する場合は、書き出しが完了したことを確認してください。"
+        } catch {
+            removalWarning = "この問題集は単体で書き出せません。\(error.localizedDescription) 元のJSONがない場合は削除しないでください。"
+        }
+        removing = pack
     }
 
     private func present(_ value: Binding<Workbook?>) -> Binding<Bool> {
