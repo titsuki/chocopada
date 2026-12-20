@@ -2,6 +2,7 @@ import Foundation
 
 struct DuckGreeting {
     let day: String
+    let language: String
     let dateLine: DuckPhrase
     private let spokenDate: String
     var comment: DuckPhrase
@@ -13,6 +14,7 @@ struct DuckGreeting {
     init(at date: Date, today: StudyDay, voice: VoicePack? = nil) {
         let dayKey = StudyDay.key(date)
         day = dayKey
+        language = voice?.manifest.language ?? "ko-KR"
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day, .weekday], from: date)
         let year = parts.year!, month = parts.month!, number = parts.day!, weekday = parts.weekday! - 1
         let korean = ["일", "월", "화", "수", "목", "금", "토"][weekday]

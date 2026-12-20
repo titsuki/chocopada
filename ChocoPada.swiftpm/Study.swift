@@ -13,10 +13,12 @@ enum Panel: String, Identifiable {
     private(set) var catalog: Catalog
     private let recording = Recording()
     private let announcements = SpeechSequence()
+    private var lessonSpeaker: AVSpeechSynthesizer?
+    private var pendingGreeting: DuckGreeting?
+    private var greetedDay: String?
     private var playback: Task<Void,Never>?
     @Published var audioStatus = ""
     let reader = Recognizer()
-    let speaker = AVSpeechSynthesizer()
     @Published var state: Progress
     private enum Screen { case home, lesson, daily }
     @Published private var screen = Screen.home
@@ -125,6 +127,10 @@ enum Panel: String, Identifiable {
         do { try await reader.prepare() }
         catch { self.error = "認識モデルを開けません。\(error.localizedDescription)"; state.keyboard = true }
         loading = false
+        if let greeting = pendingGreeting {
+            pendingGreeting = nil
+            announce(greeting, automatic: true)
+        }
         if syncEnabled { await sync() }
     }
     func persist() {
@@ -153,11 +159,12 @@ enum Panel: String, Identifiable {
         scheduleSync()
     }
     private func stopAudio() {
+        pendingGreeting = nil
         playback?.cancel()
         playback = nil
         recording.stop()
         announcements.stop()
-        speaker.stopSpeaking(at: .immediate)
+        lessonSpeaker?.stopSpeaking(at: .immediate)
         audioStatus = ""
     }
     func stop() {
@@ -232,6 +239,7 @@ enum Panel: String, Identifiable {
         enterLesson()
     }
     private func enterLesson(_ destination: Screen = .lesson) {
+        greetedDay = nil
         panel = nil
         screen = destination
         restorePads()
@@ -264,12 +272,22 @@ enum Panel: String, Identifiable {
         let line = AVSpeechUtterance(string: japanese ? question.prompt : question.answer)
         line.voice = voice
         line.rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.66 : 0.92)
-        speaker.speak(line)
+        if lessonSpeaker == nil { lessonSpeaker = AVSpeechSynthesizer() }
+        lessonSpeaker?.speak(line)
     }
-    func announce(_ lines: [SpokenLine], language: String, automatic: Bool) {
+    func announce(_ greeting: DuckGreeting, automatic: Bool = false) {
         guard isHome, panel == nil, recovery == nil, error == nil else { return }
+        // Repeated activation must not interrupt a greeting or a manual replay.
+        if automatic {
+            guard greetedDay != greeting.day else { return }
+            if loading {
+                pendingGreeting = greeting
+                return
+            }
+        }
         stopAudio()
-        announcements.start(lines, language: language) { [weak self] in
+        greetedDay = greeting.day
+        announcements.start(greeting.speech, language: greeting.language) { [weak self] in
             if !automatic { self?.error = "iPadの設定から読み上げ音声を追加してください。" }
         }
     }

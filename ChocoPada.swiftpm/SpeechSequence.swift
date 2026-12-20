@@ -43,10 +43,12 @@ import AVFoundation
         guard let line = remaining.first else { return }
         if let url = line.clip, let audio = try? AVAudioPlayer(contentsOf: url) {
             audio.delegate = self
-            if audio.play() {
+            if audio.prepareToPlay() && audio.play() {
                 player = audio
                 return
             }
+            audio.delegate = nil
+            audio.stop()
         }
         synthesize()
     }
@@ -92,6 +94,8 @@ import AVFoundation
         let id = ObjectIdentifier(audio)
         Task { @MainActor [weak self] in
             guard let self, let current = player, ObjectIdentifier(current) == id else { return }
+            current.delegate = nil
+            if !flag { current.stop() }
             player = nil
             if flag { advance() } else { synthesize() }
         }
