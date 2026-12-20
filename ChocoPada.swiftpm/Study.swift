@@ -137,7 +137,7 @@ enum Panel: String, Identifiable {
         guard recovery == nil else { return }
         saveTask?.cancel()
         do {
-            try store.store(state.encoded(for: "端末保存"))
+            try store.store(state.encoded(for: "端末保存"), pendingConflict: conflict != nil)
             saved = true
         } catch {
             saved = false
@@ -454,7 +454,8 @@ enum Panel: String, Identifiable {
     func replace(with progress: Progress, imported: Bool) throws {
         guard recovery == nil else { throw AppProblem("学習記録の復旧を先に完了してください。") }
         let p = imported ? progress.asImport() : progress
-        try store.replace(p.encoded(for: "入れ替え後の保存"), library: books)
+        try store.replace(p.encoded(for: "入れ替え後の保存"), library: books,
+                          pendingConflict: imported && conflict != nil)
         apply(p)
         if imported { scheduleSync() }
     }

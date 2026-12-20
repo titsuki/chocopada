@@ -127,17 +127,37 @@ struct Workbook: Codable, Identifiable, Equatable {
                         lessons: [Lesson(id: "1", title: book.title, items: items)])
     }
 
+    static let maxBytes = 4 * 1024 * 1024
+    private static let sizeError = AppProblem("問題集は4 MiB（4,194,304バイト）以内にしてください。")
+
     static func read(_ url: URL) throws -> Workbook {
-        let limit = 4 * 1024 * 1024
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        guard let size, size <= limit else { throw AppProblem("問題集は4 MB以内にしてください。") }
-        let data = try Data(contentsOf: url)
-        guard data.count <= limit else { throw AppProblem("問題集は4 MB以内にしてください。") }
+        guard let size, size <= maxBytes else { throw sizeError }
+        return try decode(Data(contentsOf: url))
+    }
+
+    private static func decode(_ data: Data) throws -> Workbook {
+        guard data.count <= maxBytes else { throw sizeError }
         let pack: Workbook
         do { pack = try JSONDecoder().decode(Self.self, from: data) }
         catch is DecodingError { throw AppProblem("問題集のJSON形式を確認してください。") }
         try pack.validate()
         return pack
+    }
+
+    func exportData() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        var data = try encoder.encode(self)
+        if data.count > Self.maxBytes {
+            encoder.outputFormatting.remove(.prettyPrinted)
+            data = try encoder.encode(self)
+        }
+        // Check the exact bytes passed to the file exporter with the import rules.
+        guard try Self.decode(data) == self else {
+            throw AppProblem("書き出した問題集を同じ内容で読み込めません。")
+        }
+        return data
     }
 
     private static func checkSchema(_ schema: SemanticVersion) throws {

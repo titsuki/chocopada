@@ -11,9 +11,10 @@ struct LocalStore {
         try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
-    func store(_ data: Data) throws {
+    func store(_ data: Data, pendingConflict: Bool = false) throws {
         try Progress.checkSize(data.count, operation: "端末保存")
         try requireNoPending()
+        if pendingConflict { try requireSyncReview() }
         try write(data, to: file)
     }
 
@@ -129,8 +130,19 @@ extension LocalStore {
 }
 
 extension LocalStore {
-    // The next comparison must survive termination immediately after recovery.
+    // Recovery and unresolved conflicts both invalidate the last sync point.
     var syncReview: URL { directory.appendingPathComponent("ReviewSync") }
+
+    private var hasReviewMarker: Bool {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: syncReview.path)
+        return attributes?[.type] as? FileAttributeType == .typeRegular
+    }
+
+    func requireSyncReview() throws {
+        // Retry a failed marker before saving edits. The old anchor may still be
+        // on disk if the app exits before UserDefaults flushes the change.
+        if !hasReviewMarker { try write(Data(), to: syncReview) }
+    }
 
     func syncAnchor(_ lastSync: UUID?) throws -> UUID? {
         try exists(syncReview) ? nil : lastSync
@@ -138,7 +150,7 @@ extension LocalStore {
 
     func finishComparison() {
         // Leaving the marker on failure only requires another comparison.
-        try? FileManager.default.removeItem(at: syncReview)
+        if hasReviewMarker { try? FileManager.default.removeItem(at: syncReview) }
     }
 
     func recover(_ issue: Recovery, from candidate: Candidate?, library: [Workbook]) throws -> Progress {
@@ -153,7 +165,7 @@ extension LocalStore {
         } else if try exists(file) {
             throw AppProblem("端末の記録が見つかりました。読み込みを再試行してください。")
         }
-        try write(Data(), to: syncReview)
+        try requireSyncReview()
         try store(data)
         return restored
     }
@@ -179,9 +191,10 @@ extension LocalStore {
         }
     }
 
-    func replace(_ data: Data, library: [Workbook]) throws {
+    func replace(_ data: Data, library: [Workbook], pendingConflict: Bool = false) throws {
         _ = try Progress.decode(data, library: library)
         try requireNoPending()
+        if pendingConflict { try requireSyncReview() }
         guard let old = try DriveFile.read(file) else {
             try store(data)
             return

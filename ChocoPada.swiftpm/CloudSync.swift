@@ -79,19 +79,22 @@ extension Study {
             guard state.revision == initial, writing == nil, !checking else { scheduleSync(); return }
             if let remote, let incoming = remote.record.revision {
                 var action = try DriveAction.decide(local: state, remote: remote, anchor: anchor, creating: false)
-                if (preferLocal || preferRemote) && conflict != remote.record {
-                    conflict = remote.record
-                    cloudText = "記録が変わりました。もう一度選んでください"
-                    return
+                if action != .unchanged && (preferLocal || preferRemote) {
+                    guard conflict == remote.record else {
+                        conflict = remote.record
+                        cloudText = "記録が変わりました。もう一度選んでください"
+                        return
+                    }
+                    action = preferLocal ? .upload : .download
                 }
-                if preferLocal { action = .upload }
-                if preferRemote { action = .download }
                 switch action {
                 case .unchanged:
                     markSynced(incoming)
                     return
                 case .conflict:
                     conflict = remote.record
+                    defaults.removeObject(forKey: "lastSync")
+                    try store.requireSyncReview()
                     cloudText = "同期する記録を選んでください"
                     return
                 case .download:

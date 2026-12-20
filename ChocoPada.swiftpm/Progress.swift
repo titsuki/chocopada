@@ -272,7 +272,7 @@ struct Progress: Codable, Equatable {
     nonisolated static func checkSize(_ count: Int, operation: String, reading: Bool = false) throws {
         guard count > maxBytes else { return }
         let help = reading ? "上限内の別の記録を選んでください。" :
-            "不要な追加教材を個別に書き出してから整理してください。教材を削除するとその進捗も消えます。"
+            "追加教材を整理する場合は、個別の書き出しに成功したことを確認してから削除してください。削除するとその教材の進捗も消えます。"
         throw AppProblem("\(operation)できません。学習データが上限の32 MiBを超えています。\(help)")
     }
 
