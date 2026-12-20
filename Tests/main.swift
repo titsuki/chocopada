@@ -98,6 +98,101 @@ let nextQuestion = Round(items: practice.items, pos: 1, results: [false])
 assert(!nextQuestion.usedHint && !nextQuestion.hintVisible)
 print("OK: hint toggle, handwriting and keyboard advance, resume, next question")
 
+do {
+    assert(Progress.initial([]).homeAction == .library)
+    var home = Progress.initial(library)
+    let key = home.current
+    assert(home.homeAction == .start)
+    let first = home.sessions[key]!
+    home.sessions[key]?.toggleHint()
+    assert(home.homeAction == .resume)
+    home.sessions[key] = first
+    home.sessions[key]?.drawings = [Data(), Data([1, 2])]
+    assert(home.homeAction == .resume)
+    home.sessions[key] = first
+    home.sessions[key]?.draft = "안"
+    let restored = try Progress.decode(home.encoded(for: "ホーム"), library: library)
+    assert(restored.homeAction == .resume && restored.sessions[key]?.draft == "안")
+
+    home.current = "t1"
+    home.sessions["t1"] = Round(items: Array(catalog.examPool(1).prefix(10)))
+    assert(home.homeAction == .resume)
+    home.current = "r"
+    home.sessions["r"] = Round(items: [first.ref], results: [true], shown: true)
+    assert(home.homeAction == .resume)
+    home.sessions["r"]?.ended = true
+    let completed = try Progress.decode(home.encoded(for: "結果"), library: library)
+    assert(completed.homeAction == .results && completed.sessions["r"]?.score == 1)
+}
+print("OK: home actions for empty, new, partial, exam, review and completed sessions")
+
+do {
+    let calendar = Calendar(identifier: .gregorian)
+    let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 8))!
+    let evening = calendar.date(byAdding: .hour, value: 12, to: date)!
+    let tomorrow = calendar.date(byAdding: .day, value: 1, to: date)!
+    var saved = Progress.initial(library)
+    saved.current = "t1"
+    saved.sessions["t1"] = Round(items: Array(catalog.examPool(1).prefix(10)), draft: "안")
+    saved.best["t1"] = 8
+    let original = saved
+    saved.prepareDaily(in: catalog, on: date)
+    let ref = saved.daily!.round.ref
+    assert(saved.daily?.round.items.count == 1 && catalog.questions[ref] != nil)
+    var fresh = Progress.initial(library)
+    fresh.prepareDaily(in: catalog, on: evening)
+    assert(fresh.daily == saved.daily)
+
+    saved.daily?.round.draft = "하"
+    saved.daily?.round.toggleHint()
+    var restored = try Progress.decode(saved.backup(library: library), library: library)
+    assert(saved.hasSameSavedContent(as: restored))
+    restored.prepareDaily(in: catalog, on: evening)
+    assert(restored.daily?.round.draft == "하" && restored.daily?.round.usedHint == true)
+    restored.daily?.round.shown = true
+    restored.daily?.round.results = [false]
+    var answered = try Progress.decode(restored.backup(library: library), library: library)
+    answered.prepareDaily(in: catalog, on: evening)
+    assert(answered == restored)
+    answered.prepareDaily(in: catalog, on: tomorrow)
+    assert(answered.daily?.round.ref != ref && answered.daily?.round.shown == false)
+    assert(answered.daily?.round.draft == "" && answered.daily?.round.usedHint == false)
+    assert(answered.current == original.current && answered.sessions == original.sessions && answered.best == original.best)
+
+    var malformed = saved
+    malformed.daily?.round.items.append(ref)
+    rejects { _ = try Progress.decode(JSONEncoder().encode(malformed), library: library) }
+    malformed.daily?.round.items = [QuestionRef("d/missing/1", "1")]
+    rejects { _ = try Progress.decode(JSONEncoder().encode(malformed), library: library) }
+    var single = Progress.initial([audioPack])
+    single.prepareDaily(in: Catalog(bundled: [audioPack], progress: single), on: date)
+    assert(single.daily != nil)
+    single.remove(audioPack.id, bundled: [audioPack])
+    single.prepareDaily(in: Catalog(bundled: [audioPack], progress: single), on: date)
+    assert(single.daily == nil && single.homeAction == .library)
+}
+print("OK: daily selection, same-day draft and result, separate exam, rollover, validation and removal")
+
+do {
+    func greeting(_ year: Int, _ month: Int, _ day: Int, count: Int = 0) -> DuckGreeting {
+        let date = Calendar(identifier: .gregorian).date(from: DateComponents(year: year, month: month, day: day, hour: 8))!
+        return DuckGreeting(at: date, today: StudyDay(count: count))
+    }
+    var morning = greeting(2026, 12, 20)
+    assert(morning.dateLine.korean == "오늘은 2026년 12월 20일 일요일이에요.")
+    assert(morning.dateLine.japanese == "今日は2026年12月20日、日曜日です。")
+    let dateLine = "오늘은 이천이십육 년 십이월 이십 일, 일요일이에요."
+    assert(morning.utterances == [dateLine, "좋은 아침이에요!"])
+    morning.comment = DuckPhrase.next(after: morning.comment)
+    assert(morning.utterances == [dateLine, morning.comment.korean])
+    assert(greeting(2026, 6, 1, count: 3).utterances ==
+           ["오늘은 이천이십육 년 유월 일 일, 월요일이에요.", "오늘 벌써 3문제나 풀었네요!"])
+    assert(greeting(2026, 10, 10).utterances[0] == "오늘은 이천이십육 년 시월 십 일, 토요일이에요.")
+    assert(greeting(2028, 2, 29).utterances[0] == "오늘은 이천이십팔 년 이월 이십구 일, 화요일이에요.")
+    assert(greeting(2026, 12, 31).day != greeting(2027, 1, 1).day)
+}
+print("OK: date before comment, Korean numeral readings, weekdays, leap day, June and October")
+
 let legacy = Data("""
 {"version":1,"current":"d22","sessions":{
  "d22":{"items":[[22,0]],"pos":0,"results":[],"letter":1,"hint":false,"shown":false,

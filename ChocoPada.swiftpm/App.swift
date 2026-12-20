@@ -15,6 +15,7 @@ enum Brand {
     static let nickname = "ちょこパダ"
     static let wordmark = "ヘッドホンをつけた板チョコと「받아」"
     static let tagline = "毎日ちょこっと、韓国語を聴いて書く。"
+    @MainActor static let seoul = (try? Files.resource("Seoul","png")).flatMap { UIImage(contentsOfFile:$0.path) }
 }
 
 @MainActor struct BrandLogo: View {
@@ -83,23 +84,29 @@ struct CardButton: ButtonStyle {
     }
 }
 
+@MainActor struct SettingsButton: View {
+    @ObservedObject var study: Study
+
+    var body: some View {
+        Button { study.open(.settings) } label: {
+            Image(systemName:"gearshape").font(.title3).frame(width:44,height:44)
+                .overlay(alignment:.topTrailing) {
+                    if study.syncNeedsAttention || !study.saved { Circle().fill(.orange).frame(width:10,height:10) }
+                }
+        }.accessibilityLabel("設定")
+    }
+}
+
 @MainActor struct Desk: View {
     @ObservedObject var study: Study
     @FocusState private var typing: Bool
 
     var body: some View {
         ZStack {
-            if study.hasLesson {
-                workspace
+            if study.isHome || !study.hasLesson {
+                Home(study: study)
             } else {
-                ContentUnavailableView {
-                    Label("問題集がありません", systemImage:"books.vertical")
-                } description: {
-                    Text("管理から問題集を追加するか、自作のレッスンを登録してください。")
-                } actions: {
-                    Button("問題集を開く") { study.open(.library) }.buttonStyle(.borderedProminent)
-                    Button("設定・バックアップ") { study.open(.settings) }
-                }
+                workspace
             }
         }
         .sheet(item:$study.panel) { page in
@@ -122,6 +129,7 @@ struct CardButton: ButtonStyle {
             VStack(spacing:short ? 8 : 15) {
                 if !compact { topBar(width: w) }
                 HStack(spacing:10) {
+                    if compact { homeButton.labelStyle(.iconOnly) }
                     Button { study.open(study.exam ? .test : .library) } label: {
                         Text(study.title).font(.headline).lineLimit(1)
                         Image(systemName:"chevron.down").font(.caption.bold())
@@ -231,6 +239,7 @@ struct CardButton: ButtonStyle {
         if study.loading { return "準備中…" }
         if study.checking { return "判定中…" }
         if !study.round.shown { return "判定する" }
+        if study.isDaily { return "ホームに戻る" }
         return study.round.pos+1 == study.round.items.count ? "結果を見る" : "次の問題"
     }
 
@@ -254,34 +263,29 @@ struct CardButton: ButtonStyle {
         Button { study.open(.calendar) } label: { Label("カレンダー",systemImage:"calendar") }
     }
 
+    private var homeButton: some View {
+        Button {
+            typing = false
+            study.goHome()
+        } label: {
+            Label("ホーム", systemImage: "house.fill").frame(minWidth:44, minHeight:44)
+        }
+    }
+
     private func topBar(width: CGFloat) -> some View {
         HStack(spacing:width < 625 ? 12 : 20) {
-            HStack(spacing: 9) {
-                BrandLogo(size: 40)
-                if width >= 625 {
-                    Text(Brand.nickname).font(.headline.bold())
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Brand.name)
+            if width < 500 { homeButton.labelStyle(.iconOnly) } else { homeButton }
             Spacer(minLength:0)
             if width < 500 {
                 navigationButtons.labelStyle(.iconOnly).frame(minWidth:36, minHeight:44)
             } else {
                 navigationButtons
             }
-            Button { study.open(.settings) } label: {
-                Image(systemName:"gearshape").font(.title3).frame(width:38,height:42)
-                    .overlay(alignment:.topTrailing) {
-                        if study.syncNeedsAttention { Circle().fill(.orange).frame(width:10,height:10) }
-                    }
-            }.accessibilityLabel("設定")
+            SettingsButton(study: study)
         }
         .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.7)
         .frame(height:48)
     }
-
-    private static let illustration: UIImage? = (try? Files.resource("Seoul","png")).flatMap { UIImage(contentsOfFile:$0.path) }
 
     private var prompt: String {
         if !study.round.shown, study.lesson.audioURL != nil, study.lesson.japaneseAudio != true,
@@ -292,7 +296,7 @@ struct CardButton: ButtonStyle {
     private func header(height:CGFloat,narrow:Bool) -> some View {
         ZStack(alignment:.trailing) {
             Color(red:0.88,green:0.955,blue:1)
-            if !narrow, let image = Self.illustration {
+            if !narrow, let image = Brand.seoul {
                 Image(uiImage:image).resizable().scaledToFit().frame(height:height)
             }
             HStack(spacing:14) {

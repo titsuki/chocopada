@@ -89,6 +89,11 @@ struct Progress: Codable, Equatable {
     private var bundleAnswers: LessonAnswers?
     var current = ""
     var sessions: [String:Round] = [:]
+    struct DailyQuestion: Codable, Equatable {
+        let day: String
+        var round: Round
+    }
+    var daily: DailyQuestion?
     var history: [String:StudyDay] = [:]
     var best: [String:Int] = [:]
     var review: [String] = []
@@ -101,6 +106,37 @@ struct Progress: Codable, Equatable {
     var revision: UUID?
     var modified: Date?
     var total: Int { history.values.reduce(0) { $0 + $1.count } }
+
+    enum HomeAction { case library, start, resume, results }
+
+    var homeAction: HomeAction {
+        guard let round = sessions[current] else { return .library }
+        if round.ended { return .results }
+        // A new installation already has a round for the first lesson.
+        if current.hasPrefix("d/"), round.results.isEmpty,
+           round.letter == 0, round.draft.isEmpty, !round.usedHint,
+           round.drawings?.contains(where: { !$0.isEmpty }) != true {
+            return .start
+        }
+        return .resume
+    }
+
+    // Keep a single day alongside the regular sessions, including its answer or unfinished strokes.
+    mutating func prepareDaily(in catalog: Catalog, on date: Date = Date()) {
+        let day = StudyDay.key(date)
+        guard daily?.day != day, !catalog.order.isEmpty else { return }
+        // Count local calendar days, including days with a daylight-saving transition.
+        let calendar = Calendar(identifier: .gregorian)
+        let first = calendar.date(from: DateComponents(year: 1, month: 1, day: 1))!
+        guard let number = calendar.dateComponents([.day], from: first, to: calendar.startOfDay(for: date)).day,
+              number >= 0 else { return }
+        // Rotate through lessons, then advance one question on each trip through the catalog.
+        let key = catalog.order[number % catalog.order.count]
+        guard let lesson = catalog.lessons[key], !lesson.items.isEmpty else { return }
+        let item = lesson.items[(number / catalog.order.count) % lesson.items.count]
+        daily = DailyQuestion(day: day, round: Round(items: [QuestionRef(key, item.id)]))
+    }
+
     var streak: Int {
         let calendar = Calendar(identifier: .gregorian)
         var day = Date(), n = 0
@@ -192,6 +228,7 @@ struct Progress: Codable, Equatable {
             }
             return round.items.allSatisfy(compatible)
         }
+        if let daily, !compatible(daily.round.ref) { self.daily = nil }
         best = best.filter { key, _ in
             !key.hasPrefix("d/") || compatibleLesson(key)
         }
@@ -292,6 +329,7 @@ struct Progress: Codable, Equatable {
         // Switching lessons can leave a temporary hint on an inactive round.
         var local = self
         for (key, round) in sessions where round.hintVisible { local.sessions[key]?.hideHint() }
+        local.daily?.round.hideHint()
         return local == other
     }
 
@@ -316,12 +354,17 @@ struct Progress: Codable, Equatable {
               p.history.values.allSatisfy({ (0...1000000).contains($0.count) && $0.correct >= 0 && $0.correct <= $0.count })
         else { throw invalid }
         for pack in installed { try pack.validate() }
-        for (_,r) in p.sessions {
+        func validateRound(_ r: Round) throws {
             guard r.items.indices.contains(r.pos), r.results.count == r.pos + (r.shown ? 1 : 0),
                   [0,1].contains(r.active), r.letter >= 0,
                   r.drawings == nil || r.drawings?.count == 2,
                   r.drawingWidths == nil || (r.drawingWidths?.count == 2 && r.drawingWidths!.allSatisfy { $0 >= 1 && $0 <= 4096 })
             else { throw invalid }
+        }
+        for r in p.sessions.values { try validateRound(r) }
+        if let daily = p.daily {
+            try validateRound(daily.round)
+            guard daily.round.items.count == 1, !daily.round.ended else { throw invalid }
         }
         let versions = Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0.version) })
         if legacy {
@@ -340,7 +383,7 @@ struct Progress: Codable, Equatable {
             // Keep the old ID so a previously emptied device can detect a conflict.
             needsRevision = (!before.current.isEmpty && before.current != p.current) ||
                 (!before.sessions.isEmpty && before.sessions != p.sessions) ||
-                before.best != p.best || before.review != p.review
+                before.best != p.best || before.review != p.review || before.daily != p.daily
         } else {
             p.rememberBundleAnswers(library)
         }
@@ -348,16 +391,20 @@ struct Progress: Codable, Equatable {
         guard p.sessions[p.current] != nil || (catalog.order.isEmpty && p.current.isEmpty),
               p.review.allSatisfy({ key in QuestionRef(key).map { catalog.questions[$0] != nil } ?? false })
         else { throw invalid }
+        func validateAnswer(_ r: Round) throws {
+            guard let question = catalog.questions[r.ref] else { throw invalid }
+            let length = question.answer.syllables.count
+            guard r.letter < length || (r.shown && r.letter == length) else { throw invalid }
+        }
+        if let daily = p.daily { try validateAnswer(daily.round) }
         for (key,r) in p.sessions {
-            guard r.items.allSatisfy({ catalog.questions[$0] != nil }),
-                  let question = catalog.questions[r.ref] else { throw invalid }
+            guard r.items.allSatisfy({ catalog.questions[$0] != nil }) else { throw invalid }
+            try validateAnswer(r)
             if key.hasPrefix("d/") {
                 guard r.items == catalog.references(key) else { throw invalid }
             } else if key != "r" {
                 guard (1...6).contains(where: { key == "t\($0)" }), r.items.count == 10 else { throw invalid }
             }
-            let length = question.answer.syllables.count
-            guard r.letter < length || (r.shown && r.letter == length) else { throw invalid }
         }
         return Snapshot(record: p, needsRevision: needsRevision)
     }

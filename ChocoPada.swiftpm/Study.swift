@@ -4,7 +4,7 @@ import AVFoundation
 import AudioToolbox
 
 enum Panel: String, Identifiable {
-    case library, test, calendar, settings, summary
+    case library, review, test, calendar, settings, summary
     var id: String { rawValue }
 }
 
@@ -17,6 +17,10 @@ enum Panel: String, Identifiable {
     let reader = Recognizer()
     let speaker = AVSpeechSynthesizer()
     @Published var state: Progress
+    private enum Screen { case home, lesson, daily }
+    @Published private var screen = Screen.home
+    var isHome: Bool { screen == .home }
+    var isDaily: Bool { screen == .daily }
     @Published var panel: Panel?
     @Published var note = ""
     @Published var error: String?
@@ -50,15 +54,19 @@ enum Panel: String, Identifiable {
     private var saveTask: Task<Void,Never>?
     private var hasStarted = false
     var hasLesson: Bool { !state.current.isEmpty }
-    var exam: Bool { state.current.hasPrefix("t") }
+    var exam: Bool { !isDaily && state.current.hasPrefix("t") }
     var round: Round {
-        get { state.sessions[state.current]! }
-        set { let key = state.current; state.sessions[key] = newValue }
+        get { isDaily ? state.daily!.round : state.sessions[state.current]! }
+        set {
+            if isDaily { state.daily?.round = newValue }
+            else { let key = state.current; state.sessions[key] = newValue }
+        }
     }
     var lesson: Lesson { catalog.lessons[round.ref.lesson]! }
     var question: Question { catalog.questions[round.ref]! }
     var answer: [Character] { question.answer.syllables }
     var title: String {
+        if isDaily { return "今日の一問" }
         if exam { return "\(state.current.dropFirst())級テスト" }
         if state.current == "r" { return "復習" }
         return hasLesson ? lesson.title : "問題集"
@@ -117,7 +125,6 @@ enum Panel: String, Identifiable {
         catch { self.error = "認識モデルを開けません。\(error.localizedDescription)"; state.keyboard = true }
         loading = false
         if syncEnabled { await sync() }
-        if hasLesson && state.auto && !round.shown && panel == nil && !speaker.isSpeaking && playback == nil { listen() }
     }
     func persist() {
         guard recovery == nil else { return }
@@ -180,6 +187,28 @@ enum Panel: String, Identifiable {
         persist()
         panel = destination
     }
+    func goHome() {
+        stop()
+        persist()
+        panel = nil
+        screen = .home
+    }
+    func startDaily() {
+        guard isHome, hasLesson else { return }
+        let previous = state.daily?.day
+        state.prepareDaily(in: catalog)
+        guard let daily = state.daily else { return }
+        if previous != daily.day { changed() }
+        enterLesson(.daily)
+    }
+    func continueFromHome() {
+        switch state.homeAction {
+        case .library: open(.library)
+        case .results: open(.summary)
+        case .start, .resume:
+            enterLesson()
+        }
+    }
     func select(_ key: String, restart: Bool = false) {
         stop()
         if state.sessions[key] == nil || state.sessions[key]?.ended == true || restart {
@@ -197,14 +226,18 @@ enum Panel: String, Identifiable {
             state.sessions[key] = Round(items: pairs)
         }
         state.current = key
-        panel = nil
-        restorePads()
         changed()
-        if state.auto { listen() }
+        enterLesson()
+    }
+    private func enterLesson(_ destination: Screen = .lesson) {
+        panel = nil
+        screen = destination
+        restorePads()
+        if state.auto && !round.shown { listen() }
     }
     func listen(slow: Bool = false) {
+        guard !isHome, hasLesson else { return }
         stopAudio()
-        guard hasLesson else { return }
         guard let raw = lesson.audioURL, let url = URL(string: raw),
               let start = question.start, let end = question.end else { speak(slow); return }
         audioStatus = "音声を準備中…"
@@ -222,17 +255,28 @@ enum Panel: String, Identifiable {
     }
     private func speak(_ slow: Bool) {
         let japanese = lesson.japaneseAudio == true
-        let line = AVSpeechUtterance(string: japanese ? question.prompt : question.answer)
-        guard let voice = AVSpeechSynthesisVoice(language: japanese ? "ja-JP" : "ko-KR") else {
-            error = "iPadの設定から読み上げ音声を追加してください。"
+        readAloud([japanese ? question.prompt : question.answer], language: japanese ? "ja-JP" : "ko-KR", slow: slow)
+    }
+    func greet(_ greeting: DuckGreeting, automatic: Bool = false) {
+        guard isHome, panel == nil, recovery == nil, error == nil else { return }
+        stopAudio()
+        readAloud(greeting.utterances, language: "ko-KR", automatic: automatic)
+    }
+    private func readAloud(_ texts: [String], language: String, slow: Bool = false, automatic: Bool = false) {
+        guard let voice = AVSpeechSynthesisVoice(language: language) else {
+            if !automatic { error = "iPadの設定から読み上げ音声を追加してください。" }
             return
         }
-        line.voice = voice
-        line.rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.66 : 0.92)
-        speaker.speak(line)
+        for (index, text) in texts.enumerated() {
+            let line = AVSpeechUtterance(string: text)
+            line.voice = voice
+            line.rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.66 : 0.92)
+            if index > 0 { line.preUtteranceDelay = 0.4 }
+            speaker.speak(line)
+        }
     }
     func startStroke(_ i: Int) {
-        guard hasLesson else { return }
+        guard !isHome, hasLesson else { return }
         timer?.cancel()
         let old = round.active
         writing = i
@@ -242,7 +286,7 @@ enum Panel: String, Identifiable {
         round.active = i
     }
     func stroke(_ drawing: PKDrawing, at i: Int, width: CGFloat) {
-        guard hasLesson, !round.shown, !state.keyboard, width > 1 else { return }
+        guard !isHome, hasLesson, !round.shown, !state.keyboard, width > 1 else { return }
         ink[i] = drawing
         widths[i] = width
         keepInk()
@@ -255,7 +299,7 @@ enum Panel: String, Identifiable {
     }
     private func schedule(_ i: Int) {
         timer?.cancel()
-        guard hasLesson, !exam, !round.shown, state.delay > 0, panel == nil, !state.keyboard, !ink[i].strokes.isEmpty else { return }
+        guard !isHome, hasLesson, !exam, !round.shown, state.delay > 0, panel == nil, !state.keyboard, !ink[i].strokes.isEmpty else { return }
         let delay = UInt64(state.delay)*1_000_000
         timer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
@@ -290,7 +334,7 @@ enum Panel: String, Identifiable {
         if firstUse { changed() }
     }
     func grade(_ i: Int, automatic: Bool = false) {
-        guard hasLesson, !checking, !round.shown, !loading, panel == nil, writing != i || state.keyboard else { return }
+        guard !isHome, hasLesson, !checking, !round.shown, !loading, panel == nil, writing != i || state.keyboard else { return }
         timer?.cancel()
         if state.keyboard {
             let clean = Question.clean(round.draft)
@@ -361,7 +405,7 @@ enum Panel: String, Identifiable {
             state.history[day,default: StudyDay()].correct += 1
             if state.sound { AudioServicesPlaySystemSound(1057) }
         }
-        if round.pos+1 == round.items.count {
+        if !isDaily && round.pos+1 == round.items.count {
             let key = state.current
             let best = max(state.best[key] ?? 0,round.score)
             state.best[key] = best
@@ -371,6 +415,7 @@ enum Panel: String, Identifiable {
         if !good && state.auto { listen(slow: true) }
     }
     func next() {
+        if isDaily { goHome(); return }
         if round.pos+1 == round.items.count {
             round.ended = true
             changed()
@@ -401,7 +446,10 @@ enum Panel: String, Identifiable {
         recording.clear()
         catalog = Catalog(bundled: books, progress: p)
         state = p
-        if !hasLesson && panel == .summary { panel = .library }
+        if !hasLesson || (isDaily && state.daily == nil) {
+            screen = .home
+            if panel == .summary { panel = .library }
+        }
         restorePads()
         saveTask?.cancel()
         saved = true

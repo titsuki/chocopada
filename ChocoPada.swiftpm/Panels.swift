@@ -4,14 +4,20 @@ import UniformTypeIdentifiers
 @MainActor struct Panels: View {
     @ObservedObject var study: Study
     let page: Panel
-    @State private var category = 0
+    @State private var category: Int
     @State private var title = ""
     @State private var rows = ""
     @State private var warning = ""
 
+    init(study: Study, page: Panel) {
+        self.study = study
+        self.page = page
+        _category = State(initialValue: page == .review ? 1 : 0)
+    }
+
     private var heading: String {
         switch page {
-        case .library: return "問題集"
+        case .library, .review: return "問題集"
         case .test: return "級テスト"
         case .calendar: return "学習カレンダー"
         case .settings: return "設定"
@@ -22,7 +28,7 @@ import UniformTypeIdentifiers
         NavigationStack {
             Group {
                 switch page {
-                case .library: library
+                case .library, .review: library
                 case .test: exams
                 case .calendar: Stamps(study:study)
                 case .settings: Preferences(study:study)
@@ -32,6 +38,11 @@ import UniformTypeIdentifiers
             .navigationTitle(heading)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if page == .summary && !study.isHome {
+                    ToolbarItem(placement:.cancellationAction) {
+                        Button("ホーム") { study.goHome() }
+                    }
+                }
                 ToolbarItem(placement:.confirmationAction) {
                     Button("閉じる") { study.panel = nil }
                 }
@@ -446,7 +457,8 @@ private func recordSummary(_ progress: Progress) -> String {
 }
 
 private func progressDetails(_ progress: Progress) -> String {
-    let drafts = progress.sessions.values.filter { !$0.draft.isEmpty }.count
+    let drafts = progress.sessions.values.filter { !$0.draft.isEmpty }.count +
+        (progress.daily?.round.draft.isEmpty == false ? 1 : 0)
     return "下書き \(drafts)件・最高点 \(progress.best.count)件・復習 \(progress.review.count)問"
 }
 
