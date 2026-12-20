@@ -4,6 +4,13 @@
 
 **毎日ちょこっと、韓国語を聴いて書く。**
 
+「안녕하세요」を聴いたら、左のマスに「안」、右に「녕」、また左に「하」。前の文字の認識を待たずに、次の文字を書き始められます。
+
+<a href="docs/chocopada-demo.mp4"><img src="docs/chocopada-demo.gif" width="416" alt="ちょこパダの操作イメージ。ホームから書き取りに進み、左右のマスに交互に5文字を書いて正解する様子"></a>
+
+[音声付きで見る（15秒・MP4）](docs/chocopada-demo.mp4)
+画面と認識時間はデモ用のイメージです。
+
 愛称は「ちょこパダ」、英字名は「ChocoPada」です。プロジェクトは `ChocoPada-iPad`、Swiftパッケージは `ChocoPada.swiftpm` です。Bundle ID は `app.chocopada.pencil.local` です。
 
 iPadOS 17以上のSwift Playgroundsで `ChocoPada.swiftpm` を開いて実行します。旧版から移る場合は、先に下記の手順で学習記録をバックアップしてください。

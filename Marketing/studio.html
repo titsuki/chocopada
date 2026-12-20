@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChocoPada Studio</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;color:#152441;background:#f3f6fb;font:15px/1.6 system-ui,sans-serif}
+main {max-width:1100px;margin:auto;padding:36px;display:grid;grid-template-columns:minmax(300px,360px) 1fr;align-items:center;gap:6vw}
+h1 {margin:0 0 28px;font-size:24px;letter-spacing:-.03em}
+h1 span {color:#2459ea}
+h2 {font-size:16px;margin:24px 0 8px}
+p {font-size:14px;color:#51617a;margin:10px 0}
+input,select,button,.button {font:inherit;color:inherit;display:block;width:100%;border-radius:12px;background:white;border:1px solid #cfdaeb;padding:11px 14px}
+input+input {margin-top:6px}
+button,.button,select {cursor:pointer}
+button,.button {font-weight:bold;text-align:center}
+.primary {background:#2053df;color:#fff;border-color:transparent}
+button:disabled {opacity:.5;cursor:wait}
+button:hover:not(:disabled),.button:hover {filter:brightness(.95)}
+input[type=file] {width:1px;height:1px;position:absolute;opacity:0}
+.button:focus-within {outline:3px solid #ffc33c}
+.actions {display:flex;gap:8px;margin:24px 0 0}
+#scenes {display:flex;gap:6px;margin-bottom:14px}
+#scenes [aria-pressed=true] {background:#e3edff;border-color:#2053df;color:#1445c6}
+#demo {margin-bottom:12px;color:#1748c5}
+#timeline {padding:0;margin:8px 0 18px;accent-color:#2053df}
+canvas {width:100%;height:auto;max-height:90vh;object-fit:contain;filter:drop-shadow(0 16px 22px #1e36651f)}
+video {width:100%;max-height:150px;background:#182337;border-radius:12px;margin-top:12px}
+[hidden] {display:none}
+#status {min-height:2em}
+@media(max-width:760px) {
+ main {display:flex;flex-direction:column;gap:20px;padding:20px}
+ section {width:100%;max-width:480px}
+ canvas {max-height:56vh;order:-1}
+ h1 {font-size:19px;margin-bottom:14px}
+}
+</style>
+<main>
+<section>
+  <h1>ChocoPada <span>Studio</span></h1>
+  <div id="scenes" role="group" aria-label="場面を選ぶ">
+    <button id="home" aria-pressed="true">ホーム</button>
+    <button id="writing" aria-pressed="false">書き取り</button>
+  </div>
+  <button id="demo">▶　連続書きの見本を見る（15秒）</button>
+  <input id="timeline" type="range" aria-label="連続書きの再生位置" min="0" max="15" step="0.01" value="0" hidden>
+  <label class="button primary">スクショ・画面録画を選ぶ
+    <input id="file" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm,.mov">
+  </label>
+  <p id="source">上のボタンで見本を切り替えられます。録画を選ぶとホームと手書きの場面を探します。</p>
+  <video id="movie" controls playsinline hidden></video>
+  <h2>見出し</h2>
+  <input id="first" maxlength="18" aria-label="見出しの1行目">
+  <input id="second" maxlength="18" aria-label="見出しの2行目">
+  <h2><label for="format">仕上がり</label></h2>
+  <select id="format">
+    <option value="auto">画面の向きに合わせる</option>
+    <option value="1350">フィード　4 : 5</option>
+    <option value="1920">ストーリー　9 : 16</option>
+  </select>
+  <div class="actions">
+    <button id="save">PNG を保存</button>
+    <button id="record" hidden>動画を保存</button>
+  </div>
+  <p id="status" role="status"></p>
+  <p>素材はこのブラウザ内で処理します。公開前に通知や個人情報の映り込みをご確認ください。</p>
+</section>
+<canvas id="poster" width="1080" height="1350" aria-label="宣伝画像のプレビュー"></canvas>
+</main>
+<img hidden id="duck" src="duck.png" alt="">
+<img hidden id="seoul" src="Seoul.png" alt="">
+<img hidden id="logo" src="ChocoPada.png" alt="">
+<script src="demo.js"></script>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const canvas = $('poster'), ctx = canvas.getContext('2d', {alpha:false}), video = $('movie')
+const navy = '#10264c', blue = '#164fea', gold = '#ffcb38'
+const font = 'system-ui, "Hiragino Sans", "Noto Sans CJK JP", sans-serif'
+let media, objectURL, frame, recording = false
+const captions = {
+  home: ['アヒルと始める、','ちょこパダ。'],
+  writing: ['認識を待たずに、','次の文字へ。']
+}
+let scene='home', times={}
+const screenshots={}
+function showScreenshot() {
+  const shot=screenshots[scene]
+  media=shot?.image
+  $('source').textContent=shot ? shot.name : '現在は画面イメージです。この場面のスクショを選ぶと置き換わります。'
+}
+function selectScene(name) {
+  scene=name
+  $('first').value=captions[name][0]
+  $('second').value=captions[name][1]
+  for (const id of Object.keys(captions)) $(id).setAttribute('aria-pressed',String(id===name))
+}
+
+function box(x,y,w,h,r,color,stroke) {
+  ctx.beginPath()
+  ctx.roundRect(x,y,w,h,r)
+  ctx.fillStyle = color
+  ctx.fill()
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke() }
+}
+function label(str,x,y,size,color=navy,weight=800,max=1080,align='left') {
+  ctx.font = weight+' '+size+'px '+font
+  ctx.fillStyle = color
+  ctx.textAlign = align
+  ctx.textBaseline = 'middle'
+  ctx.fillText(str,x,y,max)
+}
+function line(d,color,width) {
+  ctx.strokeStyle=color
+  ctx.lineWidth=width
+  ctx.lineJoin=ctx.lineCap='round'
+  ctx.stroke(new Path2D(d))
+}
+
+function speaker(x,y,scale,color) {
+  ctx.save()
+  ctx.translate(x,y)
+  ctx.scale(scale,scale)
+  line('M-12 -3 h5 l7 -7 v20 l-7 -7 h-5 Z M6 -6 Q12 0 6 6 M11 -10 Q21 0 11 10',color,3)
+  ctx.restore()
+}
+
+// Illustrations follow the wide layout of Home.swift and App.swift.
+function homeSample() {
+  const royal='#2163d4', hair='#cfdeed', muted='#596c80', orange='#ff900c'
+  const bg=ctx.createLinearGradient(0,0,0,720)
+  bg.addColorStop(0,'#f6f9fd')
+  bg.addColorStop(1,'#d6edff')
+  ctx.fillStyle=bg
+  ctx.fillRect(0,0,960,720)
+  ctx.save()
+  box(36,16,58,58,14,'#ffdfed')
+  ctx.clip()
+  ctx.drawImage($('logo'),36,16,58,58)
+  ctx.restore()
+  label('ちょこっとパダスギ',105,31,22)
+  label('毎日ちょこっと、韓国語を聴いて書く。',105,60,15,muted,500)
+  speaker(846,44,.8,royal)
+  label('⚙',901,44,27,royal,600,40,'center')
+
+  box(50,104,230,44,13,'#fff6d7','#ffc969')
+  label('☀  今日の一問   ›',165,125,18,'#87560f',750,205,'center')
+  box(317,116,22,21,4,'#fff',royal)
+  line('M318 122 h20 M323 114 v4 M333 114 v4 M323 127 h10 M323 131 h6',royal,2)
+  label('今日 0問',350,125,18)
+  ctx.fillStyle=orange
+  ctx.fill(new Path2D('M789 138 C766 130 786 121 782 112 Q793 116 793 126 L797 120 Q807 135 789 138'))
+  label('0日連続',811,125,18)
+  label('›',893,124,24,royal)
+
+  ctx.save()
+  ctx.shadowColor='#25447615'
+  ctx.shadowBlur=12
+  ctx.shadowOffsetY=6
+  box(50,166,860,148,24,'#fff',hair)
+  ctx.restore()
+  label('あいさつ',82,213,29)
+  label('書き取り　1 / 10 問目',82,251,18,navy,550)
+  box(82,278,534,5,3,'#e2e8f0')
+  box(648,211,230,58,13,royal)
+  label('▶  学習を始める',763,239,18,'#fff',750,206,'center')
+
+  const icons=[
+    'M-10 -10 v20 M-4 -10 v20 M2 -9 l7 18 M4 -4 l3 -1',
+    'M-8 11 V-8 Q-8 -11 -5 -11 H5 Q8 -11 8 -8 V11 L0 5 Z',
+    'M-10 -11 l5 9 M10 -11 l-5 9 M-3 -11 l3 6 l3 -6 M-7 5 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0'
+  ]
+  ;['問題集','復習  0','級テスト'].forEach((text,i)=>{
+    const x=50+292*i, color=[royal,'#147d63',orange][i]
+    box(x,332,276,86,18,'#fff',hair)
+    const center=x+(i===2?96:104)
+    box(center-22,353,44,44,22,color+'1a')
+    ctx.save()
+    ctx.translate(center,375)
+    line(icons[i],color,i===0?4:3)
+    ctx.restore()
+    label(text,center+32,374,18)
+  })
+
+  ctx.drawImage($('seoul'),324,455,725,265)
+  ctx.fillStyle='#fff'
+  ctx.fill(new Path2D('M498 531 l30 30 l-30 30 Z'))
+  box(50,472,455,179,24,'#fff')
+  speaker(83,560,.75,royal)
+  const date=new Date()
+  const y=date.getFullYear(), m=date.getMonth()+1, d=date.getDate(), day=date.getDay()
+  label(`오늘은 ${y}년 ${m}월 ${d}일 ${'일월화수목금토'[day]}요일이에요.`,113,503,20,navy,700,371)
+  label(`今日は${y}年${m}月${d}日、${'日月火水木金土'[day]}曜日です。`,113,535,16,muted,500,371)
+  label('오늘도 반가워요!',113,584,21)
+  label('今日も会えてうれしいです！',113,616,16,muted,500)
+  box(665,447,44,44,22,'white')
+  box(674,459,26,18,8,royal)
+  ctx.fillStyle=royal
+  ctx.fill(new Path2D('M679 474 v8 l9 -8 Z'))
+  for (let i=0;i<3;i++) box(680+6*i,467,3,3,1.5,'#fff')
+  label('画面イメージ（実機のスクリーンショットではありません）',42,686,15,'#546989',650,455)
+}
+
+function sample(result=false) {
+  ctx.fillStyle='#f4f8ff'
+  ctx.fillRect(0,0,960,720)
+  label('⌂  ホーム',38,34,16)
+  label('問題集　　　級テスト　　　カレンダー　　　⚙',920,34,16,navy,650,500,'right')
+  label('あいさつ  ﹀',40,81,18)
+  label('1 / 10',906,81,17,navy,700,80,'right')
+  box(35,109,890,106,20,'#dff4ff')
+  ctx.save()
+  ctx.clip()
+  ctx.drawImage($('seoul'),635,109,290,106)
+  ctx.restore()
+  box(61,130,64,64,32,blue)
+  speaker(93,162,1,'white')
+  label('こんにちは。',143,147,22)
+  label('ゆっくり',143,180,15,blue)
+  box(35,229,890,441,24,'white','#d3e1ed')
+  label(result?'答え合わせ':'書き取り',62,260,17)
+  answerTiles(480,287,35,result?5:0)
+  if (result) {
+    box(452,361,56,56,28,'#147d63')
+    line('M465 389 l11 11 l20 -23','white',5)
+    label('正解！',480,453,26,'#147d63',800,250,'center')
+    label(greeting,480,508,34,navy,800,450,'center')
+  } else {
+    label('キーボード',896,260,16,navy,600,160,'right')
+    label('左右のマスに交互に、1文字ずつ書いてください。',480,351,15,'#647187',500,600,'center')
+    for(let i=0;i<2;i++) pad(164+i*243,380,226,i,i===0)
+    ;['一画戻す','消す','ヒント'].forEach((s,i)=>{
+      box(650,419+54*i,135,44,12,i===2?'#fff7d8':'white',i===2?'#ffc44d':'#d3e1ed')
+      label(s,717,441+54*i,16,navy,650,130,'center')
+    })
+  }
+  label(result?'もう一度聞く':'答えを見る',62,637,17)
+  box(609,615,290,44,12,blue)
+  label(result?'次の問題':'判定する',754,636,17,'white',700,270,'center')
+  label('画面イメージ（実機のスクリーンショットではありません）',480,695,17,'#546989',650,880,'center')
+}
+
+function render(demoTime=null) {
+  const source=demoTime===null ? media : null
+  const ratio = source===video ? video.videoWidth/video.videoHeight :
+    source ? source.naturalWidth/source.naturalHeight : 4/3
+  const h = Number($('format').value) || (ratio<1 ? 1920 : 1350)
+  if(canvas.height!==h) canvas.height=h
+  const bg=ctx.createLinearGradient(0,0,550,h)
+  bg.addColorStop(0,'#f6fcff')
+  bg.addColorStop(.45,'#d1eaff')
+  bg.addColorStop(1,'#86b8ff')
+  ctx.fillStyle=bg
+  ctx.fillRect(0,0,1080,h)
+  ctx.fillStyle='#508cec29'
+  for(let y=15;y<h;y+=32) for(let x=15;x<1080;x+=32) ctx.fillRect(x,y,2.5,2.5)
+  line('M-70 785 Q520 870 1160 220','#ffffff55',92)
+  line('M-50 '+(h-230)+' q650 370 1200 -330','#ffffff42',50)
+
+  const w=Math.min(946,(h-532)*ratio), height=w/ratio
+  const top=(h-74-height+458)/2
+  ctx.save()
+  ctx.translate(0,(top-458)*0.6)
+  ;[16,34,50,28,13].forEach((s,i)=>box(68+i*13,88-s/2,8,s,4,blue))
+  label('ChocoPada',143,85,41,blue,850)
+  label('ちょこっとパダスギ',405,88,25,navy,700)
+  ctx.save()
+  ctx.translate(61,183)
+  ctx.rotate(-.035)
+  const [first,second]=demoTime===null ? captions[scene] : demoTitle(demoTime)
+  label(first,0,33,91,navy,900,687)
+  const length=Math.min(680,ctx.measureText(second.replace(/。$/,'')).width*1.14)
+  if(length) line('M9 198 q'+length*.47+' -15 '+length+' -7',gold,26)
+  label(second,-3,152,104,blue,900,687)
+  ctx.restore()
+  ctx.save()
+  ctx.shadowColor='#3360bf38'
+  ctx.shadowBlur=26
+  ctx.shadowOffsetY=16
+  ctx.drawImage($('duck'),665,40,422,422)
+  ctx.restore()
+  line('M730 109 l-14 -29 M752 96 l2 -34 M777 102 l12 -25','#ffab00',9)
+  ctx.restore()
+
+  ctx.save()
+  ctx.translate((1080-w)/2,top)
+  ctx.shadowColor='#10347066'
+  ctx.shadowBlur=45
+  ctx.shadowOffsetY=30
+  const rim=ctx.createLinearGradient(0,-24,w,height)
+  ;['#c2cfda','#ffffff','#7b8795','#f8fcff','#8493a5'].forEach((c,i)=>rim.addColorStop(i/4,c))
+  box(-25,-25,w+50,height+50,52,rim,'#64718a')
+  ctx.shadowColor='transparent'
+  box(-21,-21,w+42,height+42,48,'#101522')
+  box(0,0,w,height,source ? 9 : 29,'#fff')
+  ctx.clip()
+  if(source) ctx.drawImage(source,0,0,w,height)
+  else {
+    ctx.scale(w/960,height/720)
+    if (demoTime!==null) drawDemo(demoTime)
+    else if (scene==='home') homeSample()
+    else writingCloseup(confirmed[0]-.17)
+  }
+  ctx.restore()
+}
+
+const statusLine = $('status')
+let demoFrame, demoPlaying=false, demoAudio, demoBuffer, demoSource
+function pauseDemo(reset=false) {
+  cancelAnimationFrame(demoFrame)
+  demoSource?.stop()
+  demoSource=null
+  demoPlaying=false
+  $('demo').textContent='▶　連続書きの見本を見る（15秒）'
+  if(reset) {
+    $('timeline').hidden=true
+    $('timeline').value=0
+  }
+}
+function displayDemo(t) {
+  $('timeline').value=t
+  const name=t<homeEnd?'home':'writing'
+  if(scene!==name) selectScene(name)
+  render(t)
+  statusLine.textContent=t.toFixed(1)+' 秒 / 15 秒　・　操作イメージ'
+}
+$('timeline').oninput=()=>{
+  pauseDemo()
+  displayDemo(Number($('timeline').value))
+}
+$('demo').onclick=()=>{
+  if (demoPlaying) { pauseDemo(); return }
+  const t=Number($('timeline').value)
+  const offset=t>=demoLength?0:t
+  if (!demoAudio) {
+    demoAudio=new AudioContext()
+    demoBuffer=demoAudio.createBuffer(1,demoSamples.length,sampleRate)
+    demoBuffer.copyToChannel(demoSamples,0)
+  }
+  demoAudio.resume()
+  demoSource=demoAudio.createBufferSource()
+  demoSource.buffer=demoBuffer
+  demoSource.connect(demoAudio.destination)
+  const start=demoAudio.currentTime
+  demoSource.start(start,offset)
+  $('timeline').hidden=false
+  $('demo').textContent='一時停止'
+  demoPlaying=true
+  function tick() {
+    const time=Math.min(demoLength,offset+demoAudio.currentTime-start)
+    displayDemo(time)
+    if(time>=demoLength) pauseDemo()
+    else demoFrame=requestAnimationFrame(tick)
+  }
+  tick()
+}
+function preview() {
+  pauseDemo(true)
+  $('demo').hidden=!!media
+  render()
+  statusLine.textContent='1080 × '+canvas.height+' px'
+}
+function download(blob, ext) {
+  if (!blob) { statusLine.textContent='保存に失敗しました。'; return }
+  const link = document.createElement('a')
+  link.href=URL.createObjectURL(blob)
+  link.download='ChocoPada-'+(ext==='png'?scene+'-':'')+canvas.height+(media?'':'-sample')+'.'+ext
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+}
+function setBusy(value) {
+  for (const el of document.querySelectorAll('input,select,button')) el.disabled=value
+}
+
+function seek(time) {
+  if (!video.seeking && video.currentTime===time) return
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(fail,3000)
+    function finish() {
+      clearTimeout(timer)
+      video.removeEventListener('seeked',finish)
+      video.removeEventListener('error',fail)
+      resolve()
+    }
+    function fail() { reject(); finish() }
+    video.addEventListener('seeked',finish)
+    video.addEventListener('error',fail)
+    video.currentTime=time
+  })
+}
+
+// InkSquare has two long royal-blue vertical edges. Count dark ink
+// between them, ignoring labels, controls and the pale guide lines.
+function inkScore(pixels,w,h) {
+  const columns=new Uint16Array(w)
+  const start=Math.floor(h*.43), end=Math.floor(h*.9)
+  for(let y=start;y<end;y++) {
+    for(let x=0;x<w;x++) {
+      const i=4*(y*w+x)
+      if(pixels[i+2]>155 && pixels[i+2]-pixels[i]>40 && pixels[i+2]-pixels[i+1]>20) columns[x]++
+    }
+  }
+  const peak=Math.max(...columns)
+  if (peak<Math.min(w,h)*.09) return 0
+  const left=columns.findIndex(n=>n>peak*.65)
+  let right=w-1
+  while (columns[right]<=peak*.65) right--
+  const side=right-left
+  if(side<peak*.8 || side>peak*2.2) return 0
+  let dark=0, white=0
+  for(let y=start;y<end;y++) {
+    for(let x=left+4;x<right-4;x++) {
+      const i=4*(y*w+x)
+      if(pixels[i]<90 && pixels[i+1]<90 && pixels[i+2]<90) dark++
+      if(pixels[i]>230 && pixels[i+1]>230 && pixels[i+2]>230) white++
+    }
+  }
+  return white>side*(end-start)*.7 ? dark : 0
+}
+
+// The pink logo in the header and the blue lesson button distinguish Home
+// from the writing screen, which also includes the Seoul illustration.
+function isHome(pixels,w,h) {
+  let pink=0, royal=0
+  for (let y=0;y<h*.56;y+=2) {
+    for (let x=0;x<w;x+=2) {
+      const i=4*(y*w+x)
+      const r=pixels[i], g=pixels[i+1], b=pixels[i+2]
+      if (x<w*.28 && y<h*.17 && r>145 && r-g>65 && r-b>48) pink++
+      if (x>w*.5 && y>h*.13 && b>150 && b-r>100 && b-g>65) royal++
+    }
+  }
+  return pink>w*h*.00005 && royal>w*h*.00075
+}
+
+async function findScenes() {
+  if (!Number.isFinite(video.duration) || !video.duration) return {}
+  const probe=document.createElement('canvas')
+  const w=probe.width=480
+  const h=probe.height=Math.min(960,Math.round(w*video.videoHeight/video.videoWidth))
+  const c=probe.getContext('2d',{willReadFrequently:true})
+  const count=Math.min(32,Math.ceil(video.duration*5))
+  const found={}
+  let best=0, lastHome
+  for (let i=0;i<count;i++) {
+    const t=video.duration*(i+.5)/count
+    await seek(t)
+    c.drawImage(video,0,0,w,h)
+    const pixels=c.getImageData(0,0,w,h).data
+    if (isHome(pixels,w,h)) {
+      found.home ??= t
+      lastHome=t
+    } else {
+      if (lastHome && !found.writing) found.cut ??= (lastHome+t)/2
+      const score=inkScore(pixels,w,h)
+      if (score>best) { best=score; found.writing=t }
+    }
+  }
+  if (!found.writing) delete found.cut
+  return found
+}
+
+async function choose(file) {
+  if (!file || recording) return
+  pauseDemo(true)
+  setBusy(true)
+  video.pause()
+  media=null
+  times={}
+  video.removeAttribute('src')
+  video.load()
+  video.hidden=$('record').hidden=true
+  if (objectURL) URL.revokeObjectURL(objectURL)
+  objectURL=URL.createObjectURL(file)
+  statusLine.textContent='読み込み中…'
+  try {
+    const isMovie = file.type.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(file.name)
+    if (isMovie) {
+      await new Promise((resolve,reject)=>{
+        video.onloadeddata=resolve
+        video.onerror=reject
+        video.preload='auto'
+        video.src=objectURL
+      })
+      video.onloadeddata=video.onerror=null
+      statusLine.textContent='ホームと手書きの場面を探しています…'
+      times=await findScenes().catch(()=>({}))
+      if (times.home || times.writing) selectScene(times.home?'home':'writing')
+      await seek(times[scene] ?? 0)
+      media=video
+      video.hidden=false
+      const supported=window.MediaRecorder && canvas.captureStream && window.AudioContext
+      $('record').hidden=!supported
+      const spots=[times.home && 'ホーム '+times.home.toFixed(1)+'秒',times.writing && '書き取り '+times.writing.toFixed(1)+'秒'].filter(Boolean)
+      $('source').textContent=(spots.length ? spots.join(' ／ ')+'。' : 'お好きな場面で一時停止してください。')+
+        (times.cut ? '再生中は見出しも切り替わります。' : '')+
+        (supported ? '停止位置を PNG にできます。動画は全編を等速で書き出します。' :
+        'このブラウザでは静止画のみ保存できます。')
+    } else {
+      const img=new Image()
+      img.src=objectURL
+      await img.decode()
+      screenshots[scene]={image:img,name:file.name}
+      showScreenshot()
+    }
+    preview()
+  } catch {
+    showScreenshot()
+    $('source').textContent='素材を開けませんでした。PNG・JPEG または再生できる MP4 を選び直してください。'
+    preview()
+  } finally {
+    setBusy(false)
+    $('file').value=''
+  }
+}
+function syncCaption() {
+  if (times.cut) {
+    const name=video.currentTime<times.cut?'home':'writing'
+    if (scene!==name) selectScene(name)
+  }
+}
+function animate() {
+  if (media!==video || video.paused) return
+  syncCaption()
+  render()
+  frame=requestAnimationFrame(animate)
+}
+video.onplaying=()=>{cancelAnimationFrame(frame); animate()}
+video.onseeked=video.onpause=()=>{
+  if(media===video) { syncCaption(); render() }
+}
+$('file').onchange=e=>choose(e.target.files[0])
+for (const name of Object.keys(captions)) {
+  $(name).onclick=()=>{
+    video.pause()
+    selectScene(name)
+    if (media!==video) showScreenshot()
+    else if (times[name]) video.currentTime=times[name]
+    preview()
+  }
+}
+for (const id of ['first','second','format']) $(id).oninput=()=>{
+  captions[scene]=[$('first').value,$('second').value]
+  preview()
+}
+$('save').onclick=()=>{
+  video.pause()
+  pauseDemo()
+  if ($('timeline').hidden) render()
+  canvas.toBlob(blob=>download(blob,'png'))
+}
+
+// Route the recording's own sound to the export. No microphone access.
+let audio, sound
+async function exportMovie() {
+  if (media!==video || recording) return
+  recording=true
+  setBusy(true)
+  video.controls=false
+  video.pause()
+  const chunks=[]
+  let stream, encoder
+  try {
+    if (!audio) {
+      audio=new AudioContext()
+      const source=audio.createMediaElementSource(video)
+      sound=audio.createMediaStreamDestination()
+      source.connect(sound)
+      source.connect(audio.destination)
+    }
+    await audio.resume()
+    video.playbackRate=1
+    video.muted=false
+    video.volume=1
+    await seek(0)
+    if (times.cut) selectScene('home')
+    render()
+    stream=canvas.captureStream(30)
+    stream.addTrack(sound.stream.getAudioTracks()[0].clone())
+    const mimeType=['video/mp4;codecs=avc1.42E028,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm']
+      .find(t=>MediaRecorder.isTypeSupported(t))
+    if (!mimeType) throw Error()
+    encoder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:8000000})
+    encoder.ondataavailable=e=>{if(e.data.size) chunks.push(e.data)}
+    statusLine.textContent='書き出し中です。このタブを開いたままお待ちください。'
+    await new Promise((resolve,reject)=>{
+      video.onended=()=>encoder.stop()
+      video.onerror=encoder.onerror=reject
+      encoder.onstop=resolve
+      document.onvisibilitychange=()=>{if(document.hidden) reject()}
+      encoder.start()
+      render()
+      video.play().catch(reject)
+    })
+    if (!chunks.length || !video.ended) throw Error()
+    const type=encoder.mimeType.split(';')[0]
+    download(new Blob(chunks,{type}),type.split('/')[1])
+    statusLine.textContent='書き出しました。音声と映像をご確認ください。'
+  } catch {
+    statusLine.textContent='書き出しを中断しました。再生できる短い録画で、タブを開いたままお試しください。'
+  } finally {
+    video.onended=video.onerror=document.onvisibilitychange=null
+    if (encoder && encoder.state!=='inactive') encoder.stop()
+    video.pause()
+    stream?.getTracks().forEach(t=>t.stop())
+    video.controls=true
+    recording=false
+    setBusy(false)
+  }
+}
+$('record').onclick=exportMovie
+setBusy(true)
+Promise.all(['duck','seoul','logo'].map(id=>$(id).decode())).then(()=>{
+  selectScene(scene)
+  preview()
+  setBusy(false)
+}).catch(()=>{statusLine.textContent='素材がありません。python3 Marketing/build.py で生成した HTML を開いてください。'})
+</script>
+</html>
