@@ -1,3 +1,24 @@
+# New in 1.0.1:
+
++ Improvements:
+    + If two conflicting records have the same update ID, you can compare counts of drafts, high scores and review items before choosing which record to keep. [f13c144]
++ Removals:
+    + None.
++ Additions:
+    + None.
++ Fixes:
+    + If a bundled workbook needed by your saved record is missing, ChocoPada pauses saving and syncing to protect your progress. Once the workbook is available, retry loading from the recovery screen. [f13c144]
+    + ChocoPada now checks that records with matching update IDs have the same content before marking them as synced. It also assigns a new ID when a bundled workbook update changes your progress. [f13c144]
+
+## Compatibility
+
+- Workbook schemas: 1.x.x (new workbooks: 1.0.0)
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0
+
+https://github.com/titsuki/chocopada/tree/1.0.1
+
 # New in 1.0.0:
 
 + Improvements:
