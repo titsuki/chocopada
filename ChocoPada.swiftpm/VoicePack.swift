@@ -1,9 +1,9 @@
 import Foundation
 
 /// Data-only contract for a home voice. No dependency on lessons, progress or a TTS engine.
-struct VoiceManifest: Decodable, Sendable {
-    enum Event: String, Decodable, Sendable { case morning, day, evening, night, first, tap }
-    struct Phrase: Decodable, Sendable {
+struct VoiceManifest: Sendable {
+    enum Event: String, Sendable { case morning, day, evening, night, first, tap }
+    struct Phrase: Sendable {
         let event: Event
         let korean, japanese, audio: String
     }
@@ -53,6 +53,17 @@ struct VoiceManifest: Decodable, Sendable {
         return pack
     }
 }
+
+// The detached importer decodes the whole manifest, including nested values.
+#if compiler(>=6.2)
+extension VoiceManifest: nonisolated Decodable {}
+extension VoiceManifest.Event: nonisolated Decodable {}
+extension VoiceManifest.Phrase: nonisolated Decodable {}
+#else
+extension VoiceManifest: Decodable {}
+extension VoiceManifest.Event: Decodable {}
+extension VoiceManifest.Phrase: Decodable {}
+#endif
 
 struct VoiceError: LocalizedError, Sendable {
     let reason: String
