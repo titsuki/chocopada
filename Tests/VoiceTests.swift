@@ -1,6 +1,19 @@
 import Foundation
 
 func testHomeVoices() throws {
+    assert(!DuckGreeting.allowsAutomaticSpeech(bundleID: "swift-playgrounds-dev-previews.swift-playgrounds-app.example"))
+    assert(DuckGreeting.allowsAutomaticSpeech(bundleID: "swift-playgrounds-dev-run.swift-playgrounds-app.example"))
+    assert(DuckGreeting.allowsAutomaticSpeech(bundleID: "app.chocopada.pencil.local"))
+    assert(DuckGreeting.allowsAutomaticSpeech(bundleID: nil))
+    let noon = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 12))!
+    for (count, comment) in [(0, "오늘도 반가워요!"), (1, "오늘 첫 문제를 풀었네요!"), (3, "오늘 벌써 3문제나 풀었네요!")] {
+        let greeting = DuckGreeting(at: noon, today: StudyDay(count: count))
+        assert(greeting.speech.count == 2 && greeting.speech.allSatisfy { $0.clip == nil })
+        assert(greeting.speech[0].text.hasPrefix("오늘은 "))
+        assert(greeting.comment.korean == comment && greeting.speech[1].text == comment)
+    }
+    print("OK: preview auto-speech guard and standard voice matches the displayed progress")
+
     let fm = FileManager.default
     let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let source = temp.appendingPathComponent("source")

@@ -279,7 +279,8 @@ enum Panel: String, Identifiable {
         guard isHome, panel == nil, recovery == nil, error == nil else { return }
         // Repeated activation must not interrupt a greeting or a manual replay.
         if automatic {
-            guard greetedDay != greeting.day else { return }
+            guard DuckGreeting.allowsAutomaticSpeech(bundleID: Bundle.main.bundleIdentifier),
+                  greetedDay != greeting.day else { return }
             if loading {
                 pendingGreeting = greeting
                 return

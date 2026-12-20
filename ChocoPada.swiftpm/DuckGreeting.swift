@@ -1,6 +1,12 @@
 import Foundation
 
 struct DuckGreeting {
+    // Swift Playground can launch the editor preview alongside the running app.
+    // Each has independent settings and progress, even when both scenes are active.
+    static func allowsAutomaticSpeech(bundleID: String?) -> Bool {
+        bundleID?.hasPrefix("swift-playgrounds-dev-previews.") != true
+    }
+
     let day: String
     let language: String
     let dateLine: DuckPhrase
