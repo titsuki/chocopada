@@ -312,6 +312,9 @@ import UniformTypeIdentifiers
                 Text("判定が早すぎるときは1.6秒か手動を選んでください。級テストは常に手動です。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            Section("ホーム") {
+                NavigationLink("アヒルの声") { VoiceSettings() }
+            }
             cloud
             Section {
                 if !study.saved {

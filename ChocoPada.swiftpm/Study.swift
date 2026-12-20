@@ -12,6 +12,7 @@ enum Panel: String, Identifiable {
     private(set) var books: [Workbook]
     private(set) var catalog: Catalog
     private let recording = Recording()
+    private let announcements = SpeechSequence()
     private var playback: Task<Void,Never>?
     @Published var audioStatus = ""
     let reader = Recognizer()
@@ -155,6 +156,7 @@ enum Panel: String, Identifiable {
         playback?.cancel()
         playback = nil
         recording.stop()
+        announcements.stop()
         speaker.stopSpeaking(at: .immediate)
         audioStatus = ""
     }
@@ -255,24 +257,20 @@ enum Panel: String, Identifiable {
     }
     private func speak(_ slow: Bool) {
         let japanese = lesson.japaneseAudio == true
-        readAloud([japanese ? question.prompt : question.answer], language: japanese ? "ja-JP" : "ko-KR", slow: slow)
-    }
-    func greet(_ greeting: DuckGreeting, automatic: Bool = false) {
-        guard isHome, panel == nil, recovery == nil, error == nil else { return }
-        stopAudio()
-        readAloud(greeting.utterances, language: "ko-KR", automatic: automatic)
-    }
-    private func readAloud(_ texts: [String], language: String, slow: Bool = false, automatic: Bool = false) {
-        guard let voice = AVSpeechSynthesisVoice(language: language) else {
-            if !automatic { error = "iPadの設定から読み上げ音声を追加してください。" }
+        guard let voice = AVSpeechSynthesisVoice(language: japanese ? "ja-JP" : "ko-KR") else {
+            error = "iPadの設定から読み上げ音声を追加してください。"
             return
         }
-        for (index, text) in texts.enumerated() {
-            let line = AVSpeechUtterance(string: text)
-            line.voice = voice
-            line.rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.66 : 0.92)
-            if index > 0 { line.preUtteranceDelay = 0.4 }
-            speaker.speak(line)
+        let line = AVSpeechUtterance(string: japanese ? question.prompt : question.answer)
+        line.voice = voice
+        line.rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.66 : 0.92)
+        speaker.speak(line)
+    }
+    func announce(_ lines: [SpokenLine], language: String, automatic: Bool) {
+        guard isHome, panel == nil, recovery == nil, error == nil else { return }
+        stopAudio()
+        announcements.start(lines, language: language) { [weak self] in
+            if !automatic { self?.error = "iPadの設定から読み上げ音声を追加してください。" }
         }
     }
     func startStroke(_ i: Int) {

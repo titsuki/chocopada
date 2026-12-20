@@ -4,14 +4,20 @@ import SwiftUI
     @ObservedObject var study: Study
     @Environment(\.scenePhase) private var phase
     @AppStorage("duckGreeting") private var autoGreeting: Bool?
+    @AppStorage("homeVoicePack") private var selectedVoice = ""
+    @State private var voice: VoicePack?
     @State private var greeting: DuckGreeting?
+
+    private func greet(_ greeting: DuckGreeting, automatic: Bool = false) {
+        study.announce(greeting.speech, language: voice?.manifest.language ?? "ko-KR", automatic: automatic)
+    }
 
     private var voiceOn: Bool { autoGreeting ?? study.state.auto }
     private var today: StudyDay { study.state.history[StudyDay.key()] ?? StudyDay() }
     private var lines: DuckGreeting {
         let now = Date()
         if let greeting, greeting.day == StudyDay.key(now) { return greeting }
-        return DuckGreeting(at: now, today: today)
+        return DuckGreeting(at: now, today: today, voice: voice)
     }
 
     var body: some View {
@@ -52,11 +58,17 @@ import SwiftUI
         .background(LinearGradient(colors: [.paper, .mist, Color(red: 0.84, green: 0.93, blue: 1)],
                                    startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .foregroundStyle(Color.navy)
-        .onChange(of: phase, initial: true) { _, phase in
+        .onChange(of: selectedVoice, initial: true) { _, key in
+            voice = VoiceStore.local.load(key)
+            let current = DuckGreeting(at: Date(), today: today, voice: voice)
+            greeting = phase == .active ? current : nil
+            if phase == .active, voiceOn { greet(current, automatic: true) }
+        }
+        .onChange(of: phase) { _, phase in
             guard phase == .active, greeting?.day != StudyDay.key() else { return }
             let current = lines
             greeting = current
-            if voiceOn { study.greet(current, automatic: true) }
+            if voiceOn { greet(current, automatic: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             if phase == .active { greeting = lines }
@@ -75,7 +87,7 @@ import SwiftUI
             Button {
                 let enable = !voiceOn
                 autoGreeting = enable
-                if enable { study.greet(lines) } else { study.stop() }
+                if enable { greet(lines) } else { study.stop() }
             } label: {
                 Image(systemName: voiceOn ? "speaker.wave.2" : "speaker.slash")
                     .font(.title3).frame(width: 44, height: 44)
@@ -192,7 +204,7 @@ import SwiftUI
 
     private var bubble: some View {
         let current = lines
-        return Button { study.greet(lines) } label: {
+        return Button { greet(lines) } label: {
             HStack(spacing: 14) {
                 Image(systemName: "speaker.wave.2.fill").foregroundStyle(Color.royal)
                 VStack(alignment: .leading, spacing: 14) {
@@ -223,9 +235,9 @@ import SwiftUI
                 }
                 Button {
                     var next = lines
-                    next.comment = DuckPhrase.next(after: next.comment)
+                    next.comment = DuckPhrase.next(after: next.comment, voice: voice)
                     greeting = next
-                    if voiceOn { study.greet(next) } else { study.stop() }
+                    if voiceOn { greet(next) } else { study.stop() }
                 } label: {
                     VStack {
                         Image(systemName: "ellipsis.bubble.fill")

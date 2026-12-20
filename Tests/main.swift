@@ -192,6 +192,7 @@ do {
     assert(greeting(2026, 12, 31).day != greeting(2027, 1, 1).day)
 }
 print("OK: date before comment, Korean numeral readings, weekdays, leap day, June and October")
+try testHomeVoices()
 
 let legacy = Data("""
 {"version":1,"current":"d22","sessions":{
