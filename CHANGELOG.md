@@ -1,3 +1,25 @@
+# New in 1.1.0:
+
++ Improvements:
+    + Return to a draft, check your last answer or reopen your results from the home screen. You can also see today's question count, your streak and how many questions need review. [978cbf9]
++ Removals:
+    + None.
++ Additions:
+    + Try one question a day from your workbooks. You can resume it or check the answer later that day. Your regular lessons, tests and high scores stay intact. [978cbf9]
+    + Hear the duck say the date and a short message in Korean. Tap the speech bubble to listen again or tap the duck for a different message. [978cbf9]
+    + Add a voice pack in Settings by selecting the extracted folder containing `voice.json`. Your iPad reads any missing lines aloud. Voice packs stay on the device and use the new home voice schema 1.0.0. [664c276] [c5a2e1f]
++ Fixes:
+    + The duck waits for startup to finish before speaking. Swift Playground's editor preview stays quiet during automatic playback so it won't talk over the running app. [309a66f] [fa8cd4f]
+
+## Compatibility
+
+- Workbook schemas: 1.x.x (new workbooks: 1.0.0)
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0
+
+https://github.com/titsuki/chocopada/tree/1.1.0
+
 # New in 1.0.1:
 
 + Improvements:
