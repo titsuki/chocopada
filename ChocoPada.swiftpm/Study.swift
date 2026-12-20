@@ -9,7 +9,7 @@ enum Panel: String, Identifiable {
 }
 
 @MainActor final class Study: ObservableObject {
-    let books: [Workbook]
+    private(set) var books: [Workbook]
     private(set) var catalog: Catalog
     private let recording = Recording()
     private var playback: Task<Void,Never>?
@@ -41,7 +41,6 @@ enum Panel: String, Identifiable {
     var syncEnabled: Bool { drive != nil || cloudEnabled }
     var cloudTask: Task<Void,Never>?
     var resyncNeeded = false
-    var cloudChoiceID: UUID?
     @Published var inkVersion = [0,0]
     var ink = [PKDrawing(),PKDrawing()]
     var widths = [CGFloat(240), CGFloat(240)]
@@ -89,6 +88,9 @@ enum Panel: String, Identifiable {
 
     func retryLaunch() {
         guard recovery != nil else { return }
+        let (library, warnings) = Files.workbooks()
+        books = library
+        error = warnings.isEmpty ? nil : warnings.joined(separator: "\n")
         let launch = store.open(library: books, linked: Self.hasSyncHistory)
         if let issue = launch.recovery {
             recovery = issue

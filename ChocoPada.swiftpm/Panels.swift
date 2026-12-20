@@ -407,6 +407,11 @@ import UniformTypeIdentifiers
                     Text("このiPadと\(source)に異なる記録があります。")
                     LabeledContent("このiPad",value:recordSummary(study.state))
                     LabeledContent(source,value:recordSummary(incoming))
+                    if incoming.revision == study.state.revision {
+                        Text("更新識別子は同じですが、保存内容が異なります。選ぶ前に両方の記録を別名で保管してください。")
+                        LabeledContent("このiPad", value: progressDetails(study.state))
+                        LabeledContent(source, value: progressDetails(incoming))
+                    }
                     Button("残す記録を選ぶ") { chooseCloud = true }.disabled(study.syncing)
                         .confirmationDialog("一方の記録を両方に反映します。先にファイルに書き出すこともできます。",isPresented:$chooseCloud,titleVisibility:.visible) {
                             Button("このiPadの記録を残す",role:.destructive) { Task { await study.sync(preferLocal:true) } }
@@ -438,6 +443,11 @@ private func withFileAccess<T>(_ url: URL, _ operation: () throws -> T) rethrows
 private func recordSummary(_ progress: Progress) -> String {
     let date = progress.modified?.formatted(date: .numeric, time: .shortened) ?? "更新日時なし"
     return "\(progress.total)問 ・ \(date)"
+}
+
+private func progressDetails(_ progress: Progress) -> String {
+    let drafts = progress.sessions.values.filter { !$0.draft.isEmpty }.count
+    return "下書き \(drafts)件・最高点 \(progress.best.count)件・復習 \(progress.review.count)問"
 }
 
 @MainActor struct RecoveryView: View {

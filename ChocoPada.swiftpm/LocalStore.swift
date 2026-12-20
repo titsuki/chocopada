@@ -94,6 +94,8 @@ extension LocalStore {
                     let current = try Progress.decode(data, library: library)
                     _ = try current.encoded(for: "移行後の保存")
                     return Launch(record: current, recovery: nil)
+                } catch let error as Progress.MissingWorkbooks {
+                    throw error
                 } catch is CocoaError {
                     throw AppProblem("このiPadの学習記録にアクセスできません。")
                 } catch {
@@ -106,6 +108,8 @@ extension LocalStore {
             if try exists(previous) {
                 do {
                     issue.candidate = try Candidate(url: previous, library: library)
+                } catch let error as Progress.MissingWorkbooks {
+                    throw error
                 } catch let error as CocoaError {
                     throw error
                 } catch {
@@ -115,6 +119,8 @@ extension LocalStore {
                 }
             }
             return waiting(issue)
+        } catch let error as Progress.MissingWorkbooks {
+            return waiting(Recovery(reason: error.localizedDescription, retryOnly: true))
         } catch {
             return waiting(Recovery(reason: "記録の確認または別保管ができません。\(Self.message(error))\n端末のロックや空き容量を確認して再試行してください。",
                                     retryOnly: true))

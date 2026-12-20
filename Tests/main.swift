@@ -239,10 +239,15 @@ func checkBundledUpdates() throws {
     record.sessions["t1"] = Round(items: Array(repeating: two, count: 10))
     record.best = [key: 2, other: 1]
     record.review = [one.key, two.key]
+    record = record.asImport()
     let corrected = edition(SemanticVersion(1, 0, 1), [
         Question(id: first.id, answer: first.answer, prompt: "ひとつ"), second
     ])
     let updated = try Progress.decode(record.backup(library: [original]), library: [corrected])
+    assert(updated.revision == record.revision && updated.modified == record.modified)
+    let translated = try Progress.snapshot(record.backup(library: [original]), library: [corrected])
+    let translationSync = try DriveAction.decide(local: updated, remote: translated, anchor: record.revision, creating: false)
+    assert(translationSync == .unchanged)
     assert(updated.sessions[key]?.draft == "둘" && updated.sessions[key]?.score == 1)
     assert(updated.best == record.best && updated.review == record.review)
     assert(updated.sessions["r"] != nil && updated.sessions["t1"] != nil)
@@ -253,6 +258,7 @@ func checkBundledUpdates() throws {
     let reordered = try Progress.decode(saved, library: [edition(v2, [second, first])])
     let removed = try Progress.decode(saved, library: [edition(v2, [first])])
     for result in [correctedAnswer, reordered, removed] {
+        assert(result.revision != nil && result.revision != updated.revision)
         assert(result.current == key && result.sessions[key]?.pos == 0 && result.sessions[key]?.draft == "")
         assert(result.best[key] == nil && result.best[other] == 1)
     }
@@ -260,6 +266,19 @@ func checkBundledUpdates() throws {
     assert(reordered.sessions["r"] != nil && reordered.sessions["t1"] != nil)
     assert(removed.sessions["r"] != nil && removed.sessions["t1"] == nil)
     assert(correctedAnswer.review == record.review && removed.review == [one.key])
+
+    // A remote read must retain the provider's identity until we adopt it.
+    let revised = [edition(v2, [changed, second])]
+    let incoming = try Progress.snapshot(saved, library: revised)
+    let reread = try Progress.snapshot(saved, library: revised)
+    assert(incoming.needsRevision && incoming.record == reread.record && incoming.record.revision == updated.revision)
+    let adopted = incoming.forDevice()
+    let nextSync = try DriveAction.decide(local: adopted, remote: reread, anchor: incoming.record.revision, creating: false)
+    assert(nextSync == .upload)
+    let stored = try Progress.snapshot(adopted.encoded(for: "test"), library: revised)
+    assert(!stored.needsRevision && stored.forDevice() == adopted)
+    let settled = try DriveAction.decide(local: adopted, remote: stored, anchor: adopted.revision, creating: false)
+    assert(settled == .unchanged)
 
     // An old backup of a third-party bundle can learn the answers only if
     // opened with the same edition before the next update.
@@ -276,6 +295,8 @@ func checkBundledUpdates() throws {
     try record.install(edition(v2, [first, second]), bundled: [original])
     let pinned = try Progress.decode(encoder.encode(record), library: [edition(v3, [changed])])
     assert(pinned.sessions[key]?.draft == "둘" && pinned.best == record.best)
+    let installedOnly = try Progress.decode(encoder.encode(record), library: [])
+    assert(installedOnly.sessions[key]?.draft == "둘" && installedOnly.best == record.best)
 }
 try checkBundledUpdates()
 print("OK: bundled corrections, answer and order changes, mixed rounds, overrides")
@@ -286,8 +307,12 @@ blank = try Progress.decode(encoder.encode(blank), library: library)
 assert(blank.current.isEmpty && blank.sessions.isEmpty)
 blank.restore("daily", bundled: library)
 assert(blank.current == "d/daily/1")
-let migrated = try Progress.decode(encoder.encode(blank), library: library.filter { $0.id != "daily" })
-assert(migrated.current.isEmpty)
+let partialLibrary = library.filter { $0.id != "daily" }
+rejects { _ = try Progress.decode(encoder.encode(blank), library: partialLibrary) }
+rejects { _ = try Progress.decode(legacy, library: partialLibrary) }
+blank.remove("daily", bundled: library)
+let intentionallyHidden = try Progress.decode(encoder.encode(blank), library: partialLibrary)
+assert(intentionallyHidden.current.isEmpty)
 var broken = before
 broken.sessions[broken.current]?.pos = 100
 rejects { _ = try Progress.decode(encoder.encode(broken), library: library) }
@@ -372,7 +397,14 @@ print("OK: editor, workbook file round trip, removal, malformed JSON")
 
 let anchor = UUID(), local = UUID(), remote = UUID()
 func checkSync(_ from: UUID?, _ to: UUID?, since base: UUID?, creating: Bool = false, expect: DriveAction) throws {
-    let result = try DriveAction.decide(local: from, remote: to, anchor: base, creating: creating)
+    var device = Progress.initial(library)
+    device.revision = from
+    let incoming = to.map { revision -> Progress.Snapshot in
+        var copy = device
+        copy.revision = revision
+        return Progress.Snapshot(record: copy, needsRevision: false)
+    }
+    let result = try DriveAction.decide(local: device, remote: incoming, anchor: base, creating: creating)
     assert(result == expect)
 }
 try checkSync(nil, nil, since: nil, creating: true, expect: .upload)
@@ -383,8 +415,8 @@ try checkSync(anchor, remote, since: anchor, expect: .download)
 try checkSync(local, anchor, since: anchor, expect: .upload)
 try checkSync(local, local, since: anchor, expect: .unchanged)
 try checkSync(local, remote, since: anchor, expect: .conflict)
-rejects { _ = try DriveAction.decide(local: local, remote: nil, anchor: anchor, creating: false) }
-rejects { _ = try DriveAction.decide(local: local, remote: nil, anchor: nil, creating: false) }
+rejects { try checkSync(local, nil, since: anchor, expect: .upload) }
+rejects { try checkSync(local, nil, since: nil, expect: .upload) }
 print("OK: folder setup, restore, one-sided updates, conflicts and missing file")
 
 let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -439,6 +471,63 @@ let store = LocalStore(directory: folder.appendingPathComponent("study"))
 let fm = FileManager.default
 func bytes(_ url: URL) -> Data? { try? Data(contentsOf: url) }
 func launch(_ linked: Bool = false) -> LocalStore.Launch { store.open(library: library, linked: linked) }
+
+func checkMissingWorkbook() throws {
+    let isolated = LocalStore(directory: folder.appendingPathComponent("missing-workbook"))
+    var full = Progress.initial(library).asImport()
+    let lesson = "d/daily/1"
+    full.sessions[lesson]?.draft = "안"
+    full.best[lesson] = 8
+    full.review = [lesson + "/1"]
+    full.history["2026-12-01"] = StudyDay(count: 10, correct: 8)
+    let data = try full.encoded(for: "test")
+    try isolated.store(data)
+    try oldBytes.write(to: isolated.previous)
+    for available in [partialLibrary, []] {
+        let paused = isolated.open(library: available, linked: true)
+        assert(paused.recovery?.retryOnly == true && paused.recovery?.reason.contains("daily") == true)
+        rejects { _ = try isolated.recover(paused.recovery!, from: nil, library: available) }
+        rejects { _ = try Progress.snapshot(data, library: available) }
+        rejects { _ = try LocalStore.Candidate(url: isolated.file, library: available) }
+        assert(bytes(isolated.file) == data && bytes(isolated.previous) == oldBytes)
+    }
+    let retry = isolated.open(library: library, linked: true)
+    assert(retry.recovery == nil && retry.record == full)
+    try data.write(to: isolated.pending)
+    try newBytes.write(to: isolated.file)
+    assert(isolated.open(library: partialLibrary, linked: true).recovery?.retryOnly == true)
+    assert(bytes(isolated.pending) == data && bytes(isolated.file) == newBytes)
+    assert(isolated.open(library: library, linked: true).record == full)
+
+    // Simulate an older device that already saved a reduced record under the same UUID.
+    let incoming = try Progress.snapshot(data, library: library)
+    var reduced = full
+    reduced.best.removeValue(forKey: lesson)
+    reduced.review = []
+    reduced.sessions[lesson]?.draft = ""
+    assert(reduced.total == full.total && reduced.revision == full.revision)
+    let mismatch = try DriveAction.decide(local: reduced, remote: incoming, anchor: full.revision, creating: false)
+    assert(mismatch == .conflict)
+    var draftOnly = full
+    draftOnly.sessions[lesson]?.draft = "안녕"
+    let draftConflict = try DriveAction.decide(local: draftOnly, remote: incoming, anchor: nil, creating: true)
+    assert(draftConflict == .conflict)
+    var emptied = Progress.initial([])
+    emptied.revision = full.revision
+    let reopened = try Progress.decode(encoder.encode(emptied), library: library)
+    let emptyConflict = try DriveAction.decide(local: reopened, remote: incoming, anchor: full.revision, creating: false)
+    assert(emptyConflict == .conflict)
+    full.sessions[lesson]?.toggleHint()
+    let other = "d/daily/2"
+    full.sessions[other] = Round(items: catalog.references(other))
+    full.sessions[other]?.toggleHint()
+    let savedHint = try Progress.snapshot(encoder.encode(full), library: library)
+    let same = try DriveAction.decide(local: full, remote: savedHint, anchor: full.revision, creating: false)
+    assert(same == .unchanged && full.sessions[lesson]?.hintVisible == true)
+}
+try checkMissingWorkbook()
+print("OK: missing workbook pause, retry, pending rollback and equal UUID conflicts")
+
 assert(launch().recovery == nil && launch().record.total == 0)
 assert(launch(true).recovery != nil)
 try store.store(oldBytes)
@@ -492,7 +581,7 @@ try fm.removeItem(at: store.syncReview)
 let recovered = try store.recover(issue, from: choice, library: library)
 assert(launch(true).record.total == 10 && bytes(store.previous) == newBytes)
 assert(bytes(issue.original!) == corrupt && recovered.revision != remote)
-let decision = try DriveAction.decide(local: recovered.revision, remote: remote,
+let decision = try DriveAction.decide(local: recovered, remote: Progress.snapshot(newBytes, library: library),
                                       anchor: store.syncAnchor(remote), creating: false)
 assert(decision == .conflict)
 store.finishComparison()

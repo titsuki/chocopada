@@ -65,7 +65,7 @@ struct PersonalLesson: Decodable {
     }
 }
 
-struct Question: Codable, Identifiable {
+struct Question: Codable, Identifiable, Equatable {
     let id: String
     let answer: String
     let prompt: String
@@ -90,7 +90,7 @@ struct Question: Codable, Identifiable {
     }
 }
 
-struct Lesson: Codable, Identifiable {
+struct Lesson: Codable, Identifiable, Equatable {
     let id: String
     let title: String
     var level: Int?
@@ -101,7 +101,7 @@ struct Lesson: Codable, Identifiable {
     let items: [Question]
 }
 
-struct Workbook: Codable, Identifiable {
+struct Workbook: Codable, Identifiable, Equatable {
     // Format for newly authored workbooks. Each title has its own revision (version).
     static let currentSchema = SemanticVersion(1, 0, 0)
     // Published definitions. Readers accept compatible additions within each major.

@@ -63,48 +63,51 @@ extension Study {
             let anchor = try store.syncAnchor(defaults.string(forKey: "lastSync").flatMap(UUID.init(uuidString:)))
             let id = CKRecord.ID(recordName: "progress-v1")
             let record: CKRecord
-            var remote: Progress?
+            var remote: Progress.Snapshot?
             do {
                 let fetched = try await database.record(for: id)
                 guard let url = (fetched["snapshot"] as? CKAsset)?.fileURL else {
                     throw AppProblem("iCloudの記録を読み込めません。")
                 }
                 guard let data = try DriveFile.read(url) else { throw AppProblem("同期先を読み込めません。") }
-                remote = try Progress.decode(data, library: books)
+                remote = try Progress.snapshot(data, library: books)
                 record = fetched
             } catch let issue as CKError where issue.code == .unknownItem {
                 record = CKRecord(recordType: "StudyProgress", recordID: id)
             }
             guard recovery == nil, cloudEnabled, !Task.isCancelled else { return }
             guard state.revision == initial, writing == nil, !checking else { scheduleSync(); return }
-            if let remote, let incoming = remote.revision {
-                if incoming == initial {
-                    markSynced(incoming)
-                    return
-                }
-                if (preferLocal || preferRemote) && incoming != cloudChoiceID {
-                    cloudChoiceID = incoming
-                    conflict = remote
+            if let remote, let incoming = remote.record.revision {
+                var action = try DriveAction.decide(local: state, remote: remote, anchor: anchor, creating: false)
+                if (preferLocal || preferRemote) && conflict != remote.record {
+                    conflict = remote.record
                     cloudText = "記録が変わりました。もう一度選んでください"
                     return
                 }
-                if preferRemote || (incoming != anchor && !preferLocal) {
-                    if preferRemote || initial == nil || initial == anchor {
-                        try replace(with: remote,imported: false)
-                        markSynced(incoming)
-                    } else {
-                        cloudChoiceID = incoming
-                        conflict = remote
-                        cloudText = "同期する記録を選んでください"
-                    }
+                if preferLocal { action = .upload }
+                if preferRemote { action = .download }
+                switch action {
+                case .unchanged:
+                    markSynced(incoming)
                     return
+                case .conflict:
+                    conflict = remote.record
+                    cloudText = "同期する記録を選んでください"
+                    return
+                case .download:
+                    try replace(with: remote.forDevice(), imported: false)
+                    markSynced(incoming)
+                    if remote.needsRevision { resyncNeeded = true }
+                    return
+                case .upload:
+                    if incoming == initial { state = state.asImport() }
                 }
             } else if preferLocal || preferRemote {
                 throw AppProblem("同期先の記録が変わりました。再確認してください。")
             } else if remote != nil {
                 throw AppProblem("iCloudのデータ形式に対応していません。")
             }
-            guard let revision = initial else {
+            guard let revision = state.revision else {
                 cloudText = "最初の学習後に同期します"
                 return
             }
@@ -131,7 +134,6 @@ extension Study {
         UserDefaults.standard.set(revision.uuidString,forKey: "lastSync")
         store.finishComparison()
         conflict = nil
-        cloudChoiceID = nil
         cloudText = "iCloudと同期済み"
     }
 

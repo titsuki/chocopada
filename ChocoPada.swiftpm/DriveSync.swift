@@ -38,16 +38,13 @@ extension Study {
             let initial = state.revision
             var (link, bytes) = try await driveFolder.read(source)
             guard recovery == nil else { return }
-            let incoming = try bytes.map { try Progress.decode($0, library: books) }
-            if let incoming, incoming.revision == nil {
-                throw AppProblem("更新情報のないファイルです。「JSONを読み込む」で取り込んでください。")
-            }
-            var action = try DriveAction.decide(local: state.revision, remote: incoming?.revision,
+            let incoming = try bytes.map { try Progress.snapshot($0, library: books) }
+            var action = try DriveAction.decide(local: state, remote: incoming,
                                                 anchor: store.syncAnchor(link.anchor), creating: folder != nil)
             if let choice, conflict != nil {
                 // A choice is valid for the exact pair shown in Settings only.
                 guard bytes == driveConflictBytes, state.revision == initial else {
-                    conflict = incoming
+                    conflict = incoming?.record
                     driveConflictBytes = bytes
                     cloudText = "記録が変わりました。もう一度選んでください"
                     return
@@ -58,7 +55,7 @@ extension Study {
             switch action {
             case .conflict:
                 drive = link
-                conflict = incoming
+                conflict = incoming?.record
                 driveConflictBytes = bytes
                 cloudText = "設定で残す記録を選んでください"
                 return
@@ -69,12 +66,13 @@ extension Study {
                     scheduleSync()
                     return
                 }
-                try replace(with: incoming, imported: false)
-                link.anchor = incoming.revision
+                try replace(with: incoming.forDevice(), imported: false)
+                link.anchor = incoming.record.revision
+                if incoming.needsRevision { resyncNeeded = true }
             case .upload:
-                if state.revision == nil {
-                    state.revision = UUID()
-                    state.modified = Date()
+                if state.revision == nil || state.revision == incoming?.record.revision {
+                    // Publishing the local side of a same-ID conflict replaces different content.
+                    state = state.asImport()
                 }
                 // Store this exact revision locally before advancing the folder.
                 let snapshot = try state.encoded(for: "フォルダ保存")

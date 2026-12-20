@@ -1,6 +1,6 @@
 import Foundation
 
-struct StudyDay: Codable {
+struct StudyDay: Codable, Equatable {
     var count = 0
     var correct = 0
     static func key(_ date: Date = Date()) -> String {
@@ -9,7 +9,7 @@ struct StudyDay: Codable {
     }
 }
 
-struct Round: Codable {
+struct Round: Codable, Equatable {
     // Keep the existing scoring flag in backups. A visible hint is temporary.
     private enum CodingKeys: String, CodingKey {
         case items, pos, results, letter, usedHint = "hint", shown, ended, draft, active, drawings, drawingWidths
@@ -46,7 +46,7 @@ struct Round: Codable {
     }
 }
 
-struct Progress: Codable {
+struct Progress: Codable, Equatable {
     private struct Answer: Codable, Equatable {
         let id: String
         let answer: String
@@ -256,7 +256,8 @@ struct Progress: Codable {
     }
 
     static func restorable(_ data: Data, library: [Workbook], operation: String) throws -> Progress {
-        let record = try decode(data, library: library)
+        // Keep the original modification date in restore previews.
+        let record = try snapshot(data, library: library).record
         _ = try record.asImport().encoded(for: operation)
         return record
     }
@@ -269,7 +270,36 @@ struct Progress: Codable {
         return result
     }
 
+    struct MissingWorkbooks: LocalizedError {
+        let ids: [String]
+        var errorDescription: String? {
+            "同梱問題集（\(ids.joined(separator: "、"))）を読み込めません。学習記録を保護するため、問題集が揃ってから再試行してください。"
+        }
+    }
+
+    // Compare the revision actually read from the provider. A migration that
+    // changes learning data becomes a new edit only when adopted locally.
+    struct Snapshot {
+        let record: Progress
+        let needsRevision: Bool
+
+        func forDevice() -> Progress {
+            needsRevision ? record.asImport() : record
+        }
+    }
+
+    func hasSameSavedContent(as other: Progress) -> Bool {
+        // Switching lessons can leave a temporary hint on an inactive round.
+        var local = self
+        for (key, round) in sessions where round.hintVisible { local.sessions[key]?.hideHint() }
+        return local == other
+    }
+
     static func decode(_ data: Data, library: [Workbook]) throws -> Progress {
+        try snapshot(data, library: library).forDevice()
+    }
+
+    static func snapshot(_ data: Data, library: [Workbook]) throws -> Snapshot {
         let invalid = AppProblem("保存ファイルが不正か、別のバージョンです。")
         try checkSize(data.count, operation: "読み込み", reading: true)
         var p = try JSONDecoder().decode(Progress.self, from: data)
@@ -297,9 +327,20 @@ struct Progress: Codable {
         if legacy {
             p.bundleVersions = versions.merging(["daily": initialVersion, "themes": initialVersion]) { _, old in old }
         }
-        guard p.bundleVersions != nil else { throw invalid }
-        if p.bundleVersions != versions {
+        guard let savedVersions = p.bundleVersions else { throw invalid }
+        var needsRevision = false
+        if savedVersions != versions {
+            // A failed bundle read is not an instruction to delete its progress.
+            let missing = Set(savedVersions.keys).subtracting(versions.keys)
+                .subtracting(p.hidden ?? []).subtracting(installed.map(\.id))
+            guard missing.isEmpty else { throw MissingWorkbooks(ids: missing.sorted()) }
+            let before = p
             p.reconcile(library, previous: p.previousAnswers(for: library))
+            // Opening a first lesson in an empty catalog is not a user edit.
+            // Keep the old ID so a previously emptied device can detect a conflict.
+            needsRevision = (!before.current.isEmpty && before.current != p.current) ||
+                (!before.sessions.isEmpty && before.sessions != p.sessions) ||
+                before.best != p.best || before.review != p.review
         } else {
             p.rememberBundleAnswers(library)
         }
@@ -318,6 +359,6 @@ struct Progress: Codable {
             let length = question.answer.syllables.count
             guard r.letter < length || (r.shown && r.letter == length) else { throw invalid }
         }
-        return p
+        return Snapshot(record: p, needsRevision: needsRevision)
     }
 }
