@@ -1,0 +1,14 @@
+{
+  "kind": "chocopada.home-voice",
+  "schema": "1.0.0",
+  "id": "example",
+  "version": "1.0.0",
+  "title": "おはよう",
+  "language": "ko-KR",
+  "phrases": [
+    {"event": "morning", "korean": "안녕!", "japanese": "おはよう！", "audio": "hello.wav"},
+    {"event": "tap", "korean": "같이 해요!", "japanese": "一緒にやろう！", "audio": "tap.m4a"}
+  ],
+  "dates": {"2028-02-29": "leap.m4a"},
+  "counts": {"20": "twenty.m4a"}
+}
