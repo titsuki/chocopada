@@ -41,7 +41,9 @@ extension Study {
             let incoming = try bytes.map { try Progress.snapshot($0, library: books) }
             var action = try DriveAction.decide(local: state, remote: incoming,
                                                 anchor: store.syncAnchor(link.anchor), creating: folder != nil)
-            if let choice, conflict != nil {
+            // A previous write may have succeeded without returning its acknowledgement.
+            // Matching records already settle the conflict, even on a repeated choice.
+            if let choice, conflict != nil, action != .unchanged {
                 // A choice is valid for the exact pair shown in Settings only.
                 guard bytes == driveConflictBytes, state.revision == initial else {
                     conflict = incoming?.record
@@ -54,9 +56,13 @@ extension Study {
 
             switch action {
             case .conflict:
+                // Keep the automatic-sync guard and discard the saved anchor even
+                // if writing the durable marker fails. Do not yield between them.
+                link.anchor = nil
                 drive = link
                 conflict = incoming?.record
                 driveConflictBytes = bytes
+                try store.requireSyncReview()
                 cloudText = "設定で残す記録を選んでください"
                 return
             case .download:

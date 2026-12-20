@@ -562,6 +562,9 @@ try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: 
 rejects { _ = try DriveFile.read(destination) }
 print("OK: folder round trip, stale writes, file removal and symlink protection")
 
+try await checkPendingConflict(in: folder.appendingPathComponent("V9"), library: library)
+print("OK: V9 pending conflict across restart, lost acknowledgement, marker failure and stale choice")
+
 // Exercise the production store in an isolated application-support directory.
 let store = LocalStore(directory: folder.appendingPathComponent("study"))
 let fm = FileManager.default
