@@ -1,3 +1,25 @@
+# New in 1.2.0:
+
++ Improvements:
+    + None.
++ Removals:
+    + None.
++ Additions:
+    + Import a YouTube workbook and write the Korean you hear with Apple Pencil. Video exercises open in handwriting mode, and you can switch to the keyboard at any time. Try the three questions in the [Sobangcha workbook](https://github.com/titsuki/chocopada/blob/1.2.0/docs/youtube-lastnight.pack.json). [d9413d8]
+    + Replay a clip, loop it or slow it down when the video supports it. If YouTube playback is unavailable, use the iPad’s Korean voice to hear the answer. [d9413d8]
+    + YouTube workbooks use schema 1.1.0. Update all devices before syncing or re-exporting them. Older versions discard video IDs and timestamps when saving. Keep the original workbook file. [d9413d8]
++ Fixes:
+    + None.
+
+## Compatibility
+
+- Workbook schemas: 1.x.x (new workbooks: 1.1.0)
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0
+
+https://github.com/titsuki/chocopada/tree/1.2.0
+
 # New in 1.1.2:
 
 + Improvements:
