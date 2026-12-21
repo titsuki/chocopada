@@ -12,6 +12,7 @@ enum Panel: String, Identifiable {
     private(set) var books: [Workbook]
     private(set) var catalog: Catalog
     private let recording = Recording()
+    let video = VideoPlayback()
     private let announcements = SpeechSequence()
     private var lessonSpeaker: AVSpeechSynthesizer?
     private var pendingGreeting: DuckGreeting?
@@ -67,6 +68,14 @@ enum Panel: String, Identifiable {
     }
     var lesson: Lesson { catalog.lessons[round.ref.lesson]! }
     var question: Question { catalog.questions[round.ref]! }
+    @Published private(set) var recognitionUnavailable = false
+    var keyboard: Bool {
+        get { recognitionUnavailable || round.usesKeyboard(for: question, preference: state.keyboard) }
+        set {
+            if question.youtube != nil { round.videoKeyboard = newValue }
+            else { state.keyboard = newValue }
+        }
+    }
     var answer: [Character] { question.answer.syllables }
     var title: String {
         if isDaily { return "今日の一問" }
@@ -125,7 +134,7 @@ enum Panel: String, Identifiable {
         guard recovery == nil, !hasStarted else { return }
         hasStarted = true
         do { try await reader.prepare() }
-        catch { self.error = "認識モデルを開けません。\(error.localizedDescription)"; state.keyboard = true }
+        catch { self.error = "認識モデルを開けません。\(error.localizedDescription)"; recognitionUnavailable = true }
         loading = false
         if let greeting = pendingGreeting {
             pendingGreeting = nil
@@ -158,7 +167,8 @@ enum Panel: String, Identifiable {
         }
         scheduleSync()
     }
-    private func stopAudio() {
+    private func stopAudio(pauseVideo: Bool = true) {
+        if pauseVideo { video.pause() }
         pendingGreeting = nil
         playback?.cancel()
         playback = nil
@@ -247,6 +257,11 @@ enum Panel: String, Identifiable {
     }
     func listen(slow: Bool = false) {
         guard !isHome, hasLesson else { return }
+        if let clip = question.youtube {
+            stopAudio(pauseVideo: false)
+            video.play(clip, slow: slow)
+            return
+        }
         stopAudio()
         guard let raw = lesson.audioURL, let url = URL(string: raw),
               let start = question.start, let end = question.end else { speak(slow); return }
@@ -262,6 +277,11 @@ enum Panel: String, Identifiable {
                 speak(slow)
             }
         }
+    }
+    func readVideoAnswer() {
+        guard !isHome, hasLesson, question.youtube != nil else { return }
+        stopAudio()
+        speak(false)
     }
     private func speak(_ slow: Bool) {
         let japanese = lesson.japaneseAudio == true
@@ -303,7 +323,7 @@ enum Panel: String, Identifiable {
         round.active = i
     }
     func stroke(_ drawing: PKDrawing, at i: Int, width: CGFloat) {
-        guard !isHome, hasLesson, !round.shown, !state.keyboard, width > 1 else { return }
+        guard !isHome, hasLesson, !round.shown, !keyboard, width > 1 else { return }
         ink[i] = drawing
         widths[i] = width
         keepInk()
@@ -316,7 +336,7 @@ enum Panel: String, Identifiable {
     }
     private func schedule(_ i: Int) {
         timer?.cancel()
-        guard !isHome, hasLesson, !exam, !round.shown, state.delay > 0, panel == nil, !state.keyboard, !ink[i].strokes.isEmpty else { return }
+        guard !isHome, hasLesson, !exam, !round.shown, state.delay > 0, panel == nil, !keyboard, !ink[i].strokes.isEmpty else { return }
         let delay = UInt64(state.delay)*1_000_000
         timer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
@@ -327,7 +347,7 @@ enum Panel: String, Identifiable {
     func erase(undo: Bool) {
         stop()
         let i = round.active
-        if state.keyboard { round.draft = "" }
+        if keyboard { round.draft = "" }
         else {
             if undo && !ink[i].strokes.isEmpty { ink[i] = PKDrawing(strokes: Array(ink[i].strokes.dropLast())) }
             else { ink[i] = PKDrawing() }
@@ -340,7 +360,7 @@ enum Panel: String, Identifiable {
     var hintCharacter: Character? {
         guard hasLesson, !exam, !round.shown, round.hintVisible else { return nil }
         let letters = answer
-        let cursor = state.keyboard ? min(round.draft.syllables.count, letters.count-1) : round.letter
+        let cursor = keyboard ? min(round.draft.syllables.count, letters.count-1) : round.letter
         return letters[cursor]
     }
     func toggleHint() {
@@ -351,9 +371,9 @@ enum Panel: String, Identifiable {
         if firstUse { changed() }
     }
     func grade(_ i: Int, automatic: Bool = false) {
-        guard !isHome, hasLesson, !checking, !round.shown, !loading, panel == nil, writing != i || state.keyboard else { return }
+        guard !isHome, hasLesson, !checking, !round.shown, !loading, panel == nil, writing != i || keyboard else { return }
         timer?.cancel()
-        if state.keyboard {
+        if keyboard {
             let clean = Question.clean(round.draft)
             guard !clean.isEmpty else { note = "答えを入力してください。"; return }
             if question.matches(round.draft) { finish(true) }
@@ -439,7 +459,7 @@ enum Panel: String, Identifiable {
             open(.summary)
         } else {
             let r = round
-            round = Round(items: r.items, pos: r.pos+1, results: r.results)
+            round = Round(items: r.items, pos: r.pos+1, results: r.results, videoKeyboard: r.videoKeyboard)
             restorePads()
             changed()
             if state.auto { listen() }

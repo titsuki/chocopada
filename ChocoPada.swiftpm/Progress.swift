@@ -12,7 +12,7 @@ struct StudyDay: Codable, Equatable {
 struct Round: Codable, Equatable {
     // Keep the existing scoring flag in backups. A visible hint is temporary.
     private enum CodingKeys: String, CodingKey {
-        case items, pos, results, letter, usedHint = "hint", shown, ended, draft, active, drawings, drawingWidths
+        case items, pos, results, letter, usedHint = "hint", shown, ended, draft, active, drawings, drawingWidths, videoKeyboard
     }
     var items: [QuestionRef]
     var pos = 0
@@ -29,6 +29,14 @@ struct Round: Codable, Equatable {
             if hintVisible && draft.syllables.count != oldValue.syllables.count { hintVisible = false }
         }
     }
+    // Video practice starts on the writing pads, independent of the keyboard
+    // preference for audio lessons. Keep typed work from older sessions visible.
+    var videoKeyboard: Bool?
+    func usesKeyboard(for question: Question, preference: Bool) -> Bool {
+        guard question.youtube != nil else { return preference }
+        return videoKeyboard ?? (preference && !draft.isEmpty)
+    }
+
     var active = 0
     var drawings: [Data]?
     var drawingWidths: [Double]?

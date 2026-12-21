@@ -65,6 +65,19 @@ struct PersonalLesson: Decodable {
     }
 }
 
+// Optional per question so older readers can ignore the clip and speak the answer.
+struct YouTubeClip: Codable, Equatable {
+    let videoID: String
+    let start: Double
+    let end: Double
+
+    var isValid: Bool {
+        videoID.utf8.count == 11 && videoID.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        } && start >= 0 && end > start && end <= 86400
+    }
+}
+
 struct Question: Codable, Identifiable, Equatable {
     let id: String
     let answer: String
@@ -73,6 +86,7 @@ struct Question: Codable, Identifiable, Equatable {
     var note: String?
     var start: Double?
     var end: Double?
+    var youtube: YouTubeClip?
 
     static func validAnswer(_ value: String) -> Bool {
         !value.syllables.isEmpty && value.precomposedStringWithCanonicalMapping.unicodeScalars.allSatisfy {
@@ -99,13 +113,15 @@ struct Lesson: Codable, Identifiable, Equatable {
     var audioURL: String?
     var japaneseAudio: Bool?
     let items: [Question]
+
+    var hasYouTube: Bool { items.contains { $0.youtube != nil } }
 }
 
 struct Workbook: Codable, Identifiable, Equatable {
     // Format for newly authored workbooks. Each title has its own revision (version).
-    static let currentSchema = SemanticVersion(1, 0, 0)
+    static let currentSchema = SemanticVersion(1, 1, 0)
     // Published definitions. Readers accept compatible additions within each major.
-    static let supportedSchemas = [currentSchema]
+    static let supportedSchemas = [SemanticVersion(1, 0, 0), currentSchema]
     private static let supportedMajors = Set(supportedSchemas.map(\.major))
 
     let schema: SemanticVersion
@@ -193,6 +209,12 @@ struct Workbook: Codable, Identifiable, Equatable {
             for item in lesson.items {
                 guard validID(item.id), text(item.prompt), text(item.answer), Question.validAnswer(item.answer),
                       item.original.map({ text($0) && !$0.syllables.isEmpty }) ?? true else { throw invalid }
+                if let clip = item.youtube {
+                    guard schema >= SemanticVersion(1, 1, 0), clip.isValid, lesson.audioURL == nil,
+                          lesson.japaneseAudio != true, item.start == nil, item.end == nil else {
+                        throw AppProblem("「\(lesson.title)」の問題「\(item.id)」のYouTube設定を確認してください。スキーマ1.1.0以上で動画IDと開始・終了秒を指定し、MP3や日本語音声とは併用しないでください。")
+                    }
+                }
                 if lesson.audioURL != nil || item.start != nil || item.end != nil {
                     guard lesson.audioURL != nil, let start = item.start, let end = item.end,
                           start >= 0, end > start, end <= 86400 else { throw invalid }

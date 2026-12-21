@@ -67,6 +67,10 @@ import UniformTypeIdentifiers
                                 if pack.lessons.contains(where: { $0.audioURL != nil }) {
                                     Text("各問の音声をネットから取得します。再生できない場合は端末で読み上げます。").font(.footnote)
                                 }
+                                if pack.lessons.contains(where: \.hasYouTube) {
+                                    Label("動画の問題を開くと YouTube に接続します。再生できないときは「読み上げ」を使えます。",
+                                          systemImage: "play.rectangle").font(.footnote)
+                                }
                                 ForEach(pack.lessons) { book in
                                     lesson(pack.key(for: book), book)
                                 }
@@ -116,7 +120,10 @@ import UniformTypeIdentifiers
         return Button { study.select(key) } label: {
             HStack {
                 VStack(alignment:.leading,spacing:5) {
-                    Text(book.title).font(.headline).foregroundStyle(Color.navy)
+                    HStack {
+                        if book.hasYouTube { Image(systemName: "play.rectangle.fill").foregroundStyle(.red) }
+                        Text(book.title).font(.headline).foregroundStyle(Color.navy)
+                    }
                     Text("\(info)　\(book.items.count)問" + best).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()

@@ -1,0 +1,28 @@
+{
+  "schema": "1.1.0",
+  "id": "youtube-interview",
+  "version": "1.0.0",
+  "title": "韓国語インタビュー",
+  "lessons": [
+    {
+      "id": "morning",
+      "title": "朝の過ごし方",
+      "topic": "毎日の習慣",
+      "items": [
+        {
+          "id": "wake",
+          "answer": "아침 여섯 시에 일어나요.",
+          "original": "아침 6시에 일어나요.",
+          "prompt": "朝6時に起きます。",
+          "youtube": { "videoID": "Abc_123-XyZ", "start": 12.25, "end": 15.8 }
+        },
+        {
+          "id": "walk",
+          "answer": "공원에서 산책해요.",
+          "prompt": "公園で散歩します。",
+          "youtube": { "videoID": "Abc_123-XyZ", "start": 16, "end": 18.5 }
+        }
+      ]
+    }
+  ]
+}

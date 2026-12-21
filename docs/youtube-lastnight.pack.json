@@ -1,0 +1,36 @@
+{
+  "schema": "1.1.0",
+  "id": "sobangcha-last-night-demo",
+  "version": "1.0.0",
+  "title": "ソバンチャの韓国語",
+  "lessons": [
+    {
+      "id": "lastnight",
+      "title": "ソバンチャ「어젯밤 이야기」",
+      "topic": "歌い出しを聴き取ろう",
+      "items": [
+        {
+          "id": "last-night",
+          "answer": "어젯밤에",
+          "prompt": "ゆうべ",
+          "note": "어제（昨日）と 밤（夜）が一語になると、間に ㅅ が入り、밤 の最初の音が「빰」に変わります。",
+          "youtube": { "videoID": "3xwe4tXnajo", "start": 33.08, "end": 34.47 }
+        },
+        {
+          "id": "feelings",
+          "answer": "난 네가 싫어졌어",
+          "prompt": "僕は君のことが嫌いになった。",
+          "note": "싫다（嫌だ）に -어지다 が付くと「嫌いになる」。気持ちの変化を表します。",
+          "youtube": { "videoID": "3xwe4tXnajo", "start": 34.47, "end": 36.80 }
+        },
+        {
+          "id": "spinning",
+          "answer": "빙글빙글 돌아가는",
+          "prompt": "くるくる回る…",
+          "note": "最初の2音節を繰り返して、回る様子を表します。最後の -는 は、次に来る名詞を説明する形です。",
+          "youtube": { "videoID": "3xwe4tXnajo", "start": 38.51, "end": 41.20 }
+        }
+      ]
+    }
+  ]
+}

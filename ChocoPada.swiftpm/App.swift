@@ -121,10 +121,15 @@ struct CardButton: ButtonStyle {
         GeometryReader { space in
             let short = space.size.height < 840
             let narrow = space.size.width < 625
-            let compact = space.size.height < (narrow ? 655 : 570)
             let w = min(space.size.width,1024)
-            let h = space.size.height
-            let reserve: CGFloat = compact ? 289 : (short ? 462 : 575)
+            let innerWidth = w - (narrow ? 24 : 48)
+            let video = study.question.youtube
+            let videoHeight: CGFloat = innerWidth < 520 ? 318 : (short ? 200 : 252)
+            let minimum = videoHeight + (study.keyboard && !study.round.shown ? 238 : 400)
+            let h = video == nil ? space.size.height : max(space.size.height, minimum)
+            let compact = video == nil ? h < (narrow ? 655 : 570) : h < videoHeight + (study.keyboard ? 510 : 650)
+            let headerHeight: CGFloat = compact ? 60 : short ? 106 : 142
+            let reserve: CGFloat = (compact ? 289 : (short ? 462 : 575)) + (video == nil ? 0 : videoHeight - headerHeight + 10)
             let side = max(94,min(338, (w - (narrow ? 70 : 256))/2, h - reserve - (narrow ? 55 : 0)))
             VStack(spacing:short ? 8 : 15) {
                 if !compact { topBar(width: w) }
@@ -143,31 +148,37 @@ struct CardButton: ButtonStyle {
                     Text("\(study.round.pos+1) / \(study.round.items.count)").monospacedDigit().bold()
                 }
                 .frame(height:30)
-                header(height: compact ? 60 : short ? 106 : 142, narrow:narrow || compact)
+                if let video {
+                    VideoHeader(study: study, playback: study.video, clip: video, prompt: prompt,
+                                width: innerWidth, height: videoHeight)
+                } else {
+                    header(height: headerHeight, narrow: narrow || compact)
+                }
                 VStack(spacing: short ? 7 : 12) {
                     HStack {
                         Label(study.round.shown ? "答え合わせ" : study.exam ? "級テスト" : "書き取り",systemImage:"pencil.tip").bold()
                         Spacer()
                         if !study.round.shown {
-                            if compact && study.state.keyboard && !study.exam {
+                            if compact && study.keyboard && !study.exam {
                                 hintButton.labelStyle(.iconOnly).frame(width:44, height:44)
                             }
                             Button {
                                 study.stop()
                                 study.round.hideHint()
-                                if !study.state.keyboard && study.round.draft.isEmpty {
+                                let useKeyboard = !study.keyboard
+                                if useKeyboard && study.round.draft.isEmpty {
                                     study.round.draft = SyllableRow(study.question.answer).spacedPrefix(study.round.letter)
                                 }
-                                study.state.keyboard.toggle()
-                                typing = study.state.keyboard
+                                study.keyboard = useKeyboard
+                                typing = useKeyboard
                                 study.changed()
                             } label: {
-                                Label(study.state.keyboard ? "手書き" : "キーボード",
-                                      systemImage:study.state.keyboard ? "pencil" : "keyboard")
-                            }
+                                Label(study.keyboard ? "手書き" : "キーボード",
+                                      systemImage:study.keyboard ? "pencil" : "keyboard")
+                            }.disabled(study.recognitionUnavailable)
                         }
                     }.frame(height:30)
-                    if !compact || !study.state.keyboard { tiles(short || narrow) }
+                    if !compact || !study.keyboard { tiles(short || narrow) }
                     if study.round.shown {
                         result
                             .frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -175,7 +186,7 @@ struct CardButton: ButtonStyle {
                         Text(message).font(.subheadline).foregroundStyle(.secondary)
                             .lineLimit(2).minimumScaleFactor(0.72)
                             .frame(height:compact ? 22 : 34)
-                        if study.state.keyboard {
+                        if study.keyboard {
                             TextField("한국어",text:Binding(get:{ study.round.draft },set:{
                                 study.round.draft = $0
                                 study.changed(immediate:false)
@@ -230,6 +241,7 @@ struct CardButton: ButtonStyle {
             .foregroundStyle(Color.navy)
             .padding(.horizontal,narrow ? 12 : 24)
             .frame(width:w)
+            .modifier(VideoWorkspace(height: video == nil ? nil : h))
             .frame(maxWidth:.infinity,maxHeight:.infinity)
             .background(Color.paper.ignoresSafeArea())
         }
@@ -247,8 +259,9 @@ struct CardButton: ButtonStyle {
         if !study.note.isEmpty { return study.note }
         if let hint = study.hintCharacter { return "「\(hint)」を書いてみよう。" }
         if !study.audioStatus.isEmpty { return study.audioStatus }
-        if study.state.keyboard { return "韓国語を入力してください。スペースは省略できます。" }
+        if study.keyboard { return "韓国語を入力してください。スペースは省略できます。" }
         if study.exam || study.state.delay == 0 { return "1文字ずつ書いて「判定する」を押してください。" }
+        if study.question.youtube != nil { return "動画を聴いて、左右のマスに交互に1文字ずつ書いてください。" }
         return "左右のマスに交互に、1文字ずつ書いてください。"
     }
 
@@ -288,7 +301,7 @@ struct CardButton: ButtonStyle {
     }
 
     private var prompt: String {
-        if !study.round.shown, study.lesson.audioURL != nil, study.lesson.japaneseAudio != true,
+        if !study.round.shown, study.lesson.audioURL != nil || study.question.youtube != nil, study.lesson.japaneseAudio != true,
            let topic = study.lesson.topic { return topic }
         return study.question.prompt
     }
@@ -321,7 +334,7 @@ struct CardButton: ButtonStyle {
         let r = study.round
         let answer = SyllableRow(study.question.answer)
         let letters = answer.letters
-        let draft = study.state.keyboard ? SyllableRow(r.draft) : nil
+        let draft = study.keyboard ? SyllableRow(r.draft) : nil
         let typed = draft?.letters ?? []
         let cursor = draft?.letters.count ?? r.letter
         let starts = r.shown ? answer.wordStarts : answer.visibleWordStarts(confirmed: r.letter, draft: draft)
@@ -335,7 +348,7 @@ struct CardButton: ButtonStyle {
                         let done = i < r.letter
                         let focus = i == cursor && !r.shown
                         let original = r.shown || done || (r.hintVisible && focus)
-                        let value = original ? String(letters[i]) : (study.state.keyboard && i < typed.count ? String(typed[i]) : "")
+                        let value = original ? String(letters[i]) : (study.keyboard && i < typed.count ? String(typed[i]) : "")
                         Text(value)
                             .font(.system(size:width*0.56,weight:.semibold))
                             .foregroundStyle(done ? Color.pine : Color.navy)
@@ -363,7 +376,7 @@ struct CardButton: ButtonStyle {
     private func tools(horizontal:Bool) -> some View {
         let layout = horizontal ? AnyLayout(HStackLayout(spacing:8)) : AnyLayout(VStackLayout(spacing:10))
         return layout {
-            if !study.state.keyboard {
+            if !study.keyboard {
                 Button { study.erase(undo:true) } label: { Label("一画戻す",systemImage:"arrow.uturn.backward") }
                     .buttonStyle(CardButton())
             }

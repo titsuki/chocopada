@@ -5,6 +5,9 @@ test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 swiftc -frontend -parse ChocoPada.swiftpm/*.swift
 swiftc -frontend -parse -D CLOUD_SYNC ChocoPada.swiftpm/*.swift
+if command -v node >/dev/null; then
+    node Tests/YouTubePlayerTests.js
+fi
 # Exercise the package build flag without a generated Bundle.module accessor.
 swiftc -swift-version 5 -D SWIFT_PACKAGE \
     ChocoPada.swiftpm/SemanticVersion.swift ChocoPada.swiftpm/Workbook.swift ChocoPada.swiftpm/Progress.swift \

@@ -123,6 +123,9 @@ import UniformTypeIdentifiers
         }
         let hosts = Set(pack.lessons.compactMap { URL(string: $0.audioURL ?? "")?.host })
         if !hosts.isEmpty { text += "\n音声の取得先　" + hosts.sorted().joined(separator: "、") }
+        if pack.lessons.contains(where: \.hasYouTube) {
+            text += "\n動画の問題を開くと YouTube に接続し、指定区間を再生できます。"
+        }
         return text
     }
 

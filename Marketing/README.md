@@ -22,3 +22,9 @@ ffmpeg -i ChocoPada-1350.mp4 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +f
 上の HTML を生成した後、Node.js、Chrome、FFmpeg、`playwright-core` がある環境で `node Marketing/render-demo.cjs` を実行すると、ホームから始まる `dist/home-to-writing.mp4`（15 秒）と、出題から始まる `dist/sample.mp4`（13 秒）を再生成できます。Chrome の場所は環境変数 `CHROME` で指定できます。
 
 ブラウザの見本と両方の MP4 は同じ韓国語の読み上げ、筆記音、確定音を使います。`annyeonghaseyo.wav` は Supertonic 3 の F1 で合成したデモ用音声です。読み込んだ実録画には元の音声を使います。
+
+## YouTubeの書き取りを試す
+
+[ソバンチャ「어젯밤 이야기」の問題集（全3問）](../docs/youtube-lastnight.pack.json) を[手順に沿ってiPadに追加](../README.md#youtubeの書き取りを試す)します。歌い出しを聴き、Apple Pencilで左右のマスに交互に1文字ずつ書きます。
+
+画面を録画する場合は、1問目の「再生」を押す前に録画を始め、答え合わせまでを収めると、動画を聴いてから手書きで答える流れが伝わります。

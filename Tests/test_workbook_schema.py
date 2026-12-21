@@ -46,6 +46,34 @@ class WorkbookSchemaTests(unittest.TestCase):
                 self.assertIsInstance(pack["schema"], str)
                 self.validators[pack["schema"]].validate(pack)
 
+    def test_youtube_questions(self):
+        pack = json.loads((ROOT / "Tests/youtube.pack.json").read_text(encoding="utf-8"))
+        validator = self.validators["1.1.0"]
+        validator.validate(pack)
+        lesson = pack["lessons"][0]
+        question = lesson["items"][0]
+        clip = question["youtube"]
+        for key in clip:
+            question["youtube"] = {k: v for k, v in clip.items() if k != key}
+            self.assertFalse(validator.is_valid(pack))
+        for change in [dict(videoID="x"), dict(videoID="1234567890."),
+                       dict(start=-1), dict(end=86401), dict(end="18")]:
+            question["youtube"] = {**clip, **change}
+            self.assertFalse(validator.is_valid(pack))
+        question["youtube"] = clip
+        lesson["japaneseAudio"] = True
+        self.assertFalse(validator.is_valid(pack))
+        lesson["japaneseAudio"] = False
+        lesson["items"] = [question, dict(id="other", answer="안녕", prompt="こんにちは")]
+        validator.validate(pack)
+        for item in lesson["items"]:
+            item.update(start=1, end=2)
+        self.assertFalse(validator.is_valid(pack))
+        lesson["audioURL"] = "https://example.com/lesson.mp3"
+        self.assertFalse(validator.is_valid(pack))
+        del question["youtube"]
+        validator.validate(pack)
+
     def test_v1_content_revisions_and_audio(self):
         question = dict(id="q", answer="커피", prompt="コーヒー")
         lesson = dict(id="l", title="注文", items=[question])

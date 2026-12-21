@@ -14,7 +14,7 @@ if CommandLine.arguments.contains("--resources-only") {
     let (loaded, warnings) = Files.workbooks()
     assert(warnings.isEmpty && loaded.map(\.id) == library.map(\.id))
     for name in ["HangulMobile.bin", "HangulAux.bin", "Labels.json", "Seoul.png", "ChocoPada.png",
-                 "BundleAnswers-1.0.0.json"] {
+                 "BundleAnswers-1.0.0.json", "YouTubePlayer.js"] {
         let resource = resources.appendingPathComponent(name)
         let found = try Files.resource(resource.deletingPathExtension().lastPathComponent, resource.pathExtension)
         assert(FileManager.default.contentsEqual(atPath: found.path, andPath: resource.path))
@@ -423,6 +423,64 @@ let personal = user.installed!.first!
 assert(user.current == created && user.authored?.contains(personal.id) == true)
 let export = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pack.json")
 defer { try? FileManager.default.removeItem(at: export) }
+do {
+    let book = try Workbook.read(URL(fileURLWithPath: "Tests/youtube.pack.json"))
+    let lesson = book.lessons[0]
+    let first = lesson.items[0]
+    assert(book.schema == SemanticVersion(1, 1, 0) && lesson.hasYouTube)
+    assert(first.youtube == YouTubeClip(videoID: "Abc_123-XyZ", start: 12.25, end: 15.8))
+    assert(first.matches("아침여섯시에일어나요") && first.matches("아침 6시에 일어나요"))
+    var record = Progress.initial([])
+    try record.install(book, bundled: [])
+    let key = book.key(for: lesson)
+    record.keyboard = true
+    assert(!record.sessions[key]!.usesKeyboard(for: first, preference: record.keyboard))
+    var plain = first
+    plain.youtube = nil
+    assert(record.sessions[key]!.usesKeyboard(for: plain, preference: record.keyboard))
+    record.sessions[key]?.draft = "아침"
+    assert(record.sessions[key]!.usesKeyboard(for: first, preference: record.keyboard))
+    record.sessions[key]?.videoKeyboard = false
+    record.prepareDaily(in: Catalog(bundled: [], progress: record))
+    let restored = try Progress.decode(encoder.encode(record), library: [])
+    assert(restored.installed == [book] && restored.sessions[key]?.draft == "아침")
+    assert(!restored.sessions[key]!.usesKeyboard(for: first, preference: restored.keyboard))
+    assert(restored.keyboard)
+    record.sessions[key]?.videoKeyboard = true
+    assert(record.sessions[key]!.usesKeyboard(for: first, preference: false))
+    let index = Catalog(bundled: [], progress: restored)
+    assert(index.questions[restored.daily!.round.ref]?.youtube != nil)
+    try restored.installed![0].exportData().write(to: export)
+    let reimported = try Workbook.read(export)
+    assert(reimported == book)
+
+    func invalid(_ clip: YouTubeClip, schema: SemanticVersion = book.schema,
+                 audio: String? = nil, japanese: Bool = false, times: Bool = false) {
+        var item = first
+        item.youtube = clip
+        if times { item.start = 0; item.end = 2 }
+        let mixed = Lesson(id: "test", title: "テスト", audioURL: audio, japaneseAudio: japanese, items: [item])
+        let bad = Workbook(schema: schema, id: book.id, version: v2, title: book.title, lessons: [mixed])
+        rejects { try record.install(bad, bundled: []) }
+        var backup = restored
+        backup.installed = [bad]
+        rejects { _ = try Progress.decode(encoder.encode(backup), library: []) }
+    }
+    let valid = first.youtube!
+    for id in ["", "abcd", "Abc_123-XyZx", "https://youtu.be/Abc_123-XyZ", "1234567890'", "1234567890\n"] {
+        invalid(YouTubeClip(videoID: id, start: 0, end: 10))
+    }
+    for (start, end) in [(-0.1, 4.0), (2, 2), (3, 2), (0, 86400.1)] {
+        invalid(YouTubeClip(videoID: valid.videoID, start: start, end: end))
+    }
+    invalid(valid, schema: v1)
+    invalid(valid, audio: audioLesson.audioURL, times: true)
+    invalid(valid, japanese: true)
+    invalid(valid, times: true)
+    assert(record.installed == [book])
+    print("OK: YouTube workbook, grading, daily question, backup, export and invalid clips")
+}
+
 let personalData = try personal.exportData()
 assert(personalData.contains(0x0A)) // Keep human-readable formatting when it fits.
 try personalData.write(to: export)
