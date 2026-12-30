@@ -74,6 +74,23 @@ class WorkbookSchemaTests(unittest.TestCase):
         del question["youtube"]
         validator.validate(pack)
 
+    def test_youtube_focus(self):
+        pack = json.loads((ROOT / "Tests/youtube.pack.json").read_text(encoding="utf-8"))
+        pack["schema"] = "1.2.0"
+        validator = self.validators["1.2.0"]
+        validator.validate(pack)
+        clip = pack["lessons"][0]["items"][0]["youtube"]
+        for focus in [None, dict(start=13.4, end=13.9), dict(start=clip["start"], end=clip["end"])]:
+            with self.subTest(focus=focus):
+                clip["focus"] = focus
+                validator.validate(pack)
+        # Swift checks the ordering and containment of the two timestamps.
+        for focus in [dict(start=13), dict(end=14), dict(start="13", end=14),
+                      dict(start=13, end="14"), dict(start=-1, end=14), dict(start=13, end=86401)]:
+            with self.subTest(focus=focus):
+                clip["focus"] = focus
+                self.assertFalse(validator.is_valid(pack))
+
     def test_v1_content_revisions_and_audio(self):
         question = dict(id="q", answer="커피", prompt="コーヒー")
         lesson = dict(id="l", title="注文", items=[question])

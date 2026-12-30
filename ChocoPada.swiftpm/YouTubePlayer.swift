@@ -1,8 +1,14 @@
 import SwiftUI
 import WebKit
 
+// Only the timing indicator needs to redraw on player clock ticks.
+@MainActor final class ClipClock: ObservableObject {
+    @Published var time: Double?
+}
+
 // Study can request automatic playback before SwiftUI has mounted the new question.
 @MainActor final class VideoPlayback: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate {
+    let clock = ClipClock()
     @Published private(set) var notice: String?
     @Published private(set) var failed = false
     @Published var looping = false {
@@ -61,7 +67,7 @@ import WebKit
         // Only a validated ASCII identifier and two bounded numbers enter the page.
         let request = pending?.clip == clip ? pending : nil
         pending = nil
-        let args = "'\(clip.videoID)', \(clip.start), \(clip.end), \(request != nil), \(request?.slow ?? false)"
+        let args = "'\(clip.videoID)', \(clip.start), \(clip.end), \(request != nil), \(request?.slow ?? false), \(clip.focus != nil)"
         webView?.evaluateJavaScript("prepare(\(args))")
         if looping { webView?.evaluateJavaScript("looping = true") }
     }
@@ -76,6 +82,7 @@ import WebKit
     }
 
     func pause() {
+        clock.time = nil
         pending = nil
         looping = false
         if ready {
@@ -94,6 +101,7 @@ import WebKit
     }
 
     private func fail(_ message: String) {
+        clock.time = nil
         pending = nil
         looping = false
         failed = true
@@ -101,15 +109,25 @@ import WebKit
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, message.webView === webView,
-              let status = message.body as? String else { return }
+        guard message.frameInfo.isMainFrame, message.webView === webView else { return }
+        if let sample = message.body as? [String: Any] {
+            guard let clip = current, clip.focus != nil,
+                  sample["videoId"] as? String == clip.videoID,
+                  sample["startSeconds"] as? Double == clip.start,
+                  sample["endSeconds"] as? Double == clip.end,
+                  let time = sample["time"] as? Double, time.isFinite else { return }
+            clock.time = time
+            return
+        }
+        guard let status = message.body as? String else { return }
         switch status {
+        case "reset": clock.time = nil
         case "ready":
             ready = true
             failed = false
             notice = nil
             if let current { cue(current) }
-        case "ended": break
+        case "ended": clock.time = current?.end
         case "playing":
             failed = false
             notice = nil
@@ -117,6 +135,7 @@ import WebKit
         case "100": fail("削除済みまたは非公開の動画です。")
         case "offline": fail("YouTube に接続できません。")
         case "blocked":
+            clock.time = nil
             looping = false
             notice = "動画内の再生ボタンを押してください。"
         case "normal": notice = "この動画は等速で再生します。"
@@ -162,13 +181,76 @@ import WebKit
     }
 }
 
+@MainActor private struct ListeningGuide: View {
+    @ObservedObject var clock: ClipClock
+    let clip: YouTubeClip
+    let focus: YouTubeClip.Focus
+
+    var body: some View {
+        let time = clock.time ?? clip.start
+        let active = clock.time != nil && time >= focus.start && time < focus.end
+        let label = active ? "今ここ" : "聞き取り"
+        let range = String(format: "開始から %.1f〜%.1f秒", focus.start - clip.start, focus.end - clip.start)
+        VStack(spacing: 3) {
+            HStack(spacing: 5) {
+                Text(label).bold()
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .foregroundStyle(active ? Color.white : Color.royal)
+                    .background(active ? Color.pine : Color.mist, in: Capsule())
+                Spacer(minLength: 0)
+                Text(range).monospacedDigit()
+            }
+            .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+            GeometryReader { box in
+                let width = box.size.width
+                let scale = width / CGFloat(clip.end - clip.start)
+                let x = CGFloat(focus.start - clip.start) * scale
+                let span = CGFloat(focus.end - focus.start) * scale
+                let cursor = CGFloat(min(clip.end, max(clip.start, time)) - clip.start) * scale
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.navy.opacity(0.12)).frame(height: 7)
+                    RoundedRectangle(cornerRadius: 3).fill(active ? Color.pine : Color.royal)
+                        .frame(width: span, height: active ? 13 : 9).offset(x: x)
+                    if clock.time != nil {
+                        Capsule().fill(Color.navy).frame(width: 4, height: 16)
+                            .overlay(Capsule().stroke(.white, lineWidth: 1))
+                            .offset(x: min(max(0, width - 4), max(0, cursor - 2)))
+                    }
+                }
+                .frame(height: 16)
+            }
+            .frame(height: 16)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("聞き取り箇所、\(range)")
+    }
+}
+
+struct VideoHeaderSize {
+    let width: CGFloat
+    let stacked: Bool
+    let playerWidth: CGFloat
+    let playerHeight: CGFloat
+    let height: CGFloat
+
+    init(width: CGFloat, short: Bool, hasFocus: Bool, captionSpace: Bool) {
+        self.width = width
+        stacked = width < 520
+        let base: CGFloat = stacked || short ? 200 : 252
+        playerWidth = max(200, stacked ? width : min(width - 214, base * 16 / 9))
+        // Leave 52 pt above and below 16:9 video for YouTube's own UI.
+        // Resize the actual player so its controls stay visible and tappable.
+        playerHeight = captionSpace ? max(base, playerWidth * 9 / 16 + 104) : base
+        height = playerHeight + (stacked ? (hasFocus ? 160 : 118) : 0)
+    }
+}
+
 @MainActor struct VideoHeader: View {
     let study: Study
     @ObservedObject var playback: VideoPlayback
     let clip: YouTubeClip
     let prompt: String
-    let width: CGFloat
-    let height: CGFloat
+    let size: VideoHeaderSize
 
     private func clock(_ seconds: Double) -> String {
         let tenths = Int((seconds * 10).rounded())
@@ -176,19 +258,21 @@ import WebKit
     }
 
     var body: some View {
-        let stacked = width < 520
+        let stacked = size.stacked
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 14))
-        let playerHeight = stacked ? 200 : height
-        let playerWidth = stacked ? width : min(width - 214, playerHeight * 16 / 9)
         layout {
             YouTubePlayer(clip: clip, playback: playback)
-                .frame(width: max(200, playerWidth), height: playerHeight)
+                .frame(width: size.playerWidth, height: size.playerHeight)
             VStack(alignment: .leading, spacing: 6) {
                 Text(prompt)
-                    .font(.headline).lineLimit(stacked ? 1 : 2).minimumScaleFactor(0.7)
-                Text(playback.notice ?? "YouTube　\(clock(clip.start)) 〜 \(clock(clip.end))")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    .lineLimit(2).minimumScaleFactor(0.8)
+                    .font(.headline).lineLimit(stacked && clip.focus == nil ? 1 : 2).minimumScaleFactor(0.7)
+                if let focus = clip.focus, playback.notice == nil {
+                    ListeningGuide(clock: playback.clock, clip: clip, focus: focus)
+                } else {
+                    Text(playback.notice ?? "YouTube　\(clock(clip.start)) 〜 \(clock(clip.end))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .lineLimit(2).minimumScaleFactor(0.8)
+                }
                 let controls = stacked ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout(spacing: 6))
                 controls {
                     HStack {
@@ -218,7 +302,7 @@ import WebKit
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: width, height: height)
+        .frame(width: size.width, height: size.height)
     }
 }
 

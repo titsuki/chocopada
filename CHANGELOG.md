@@ -1,3 +1,24 @@
+# New in 1.3.0:
+
++ Improvements:
+    + YouTube clips now have extra space above and below the video to help keep captions visible. Turn off 字幕余白 for more writing room. The app remembers your choice on this iPad. [5fb526d]
++ Removals:
+    + None.
++ Additions:
+    + Follow the blue section of the playback bar to hear the words you need to write. It turns green and shows 今ここ when the clip reaches those words, including during slow playback and repeats. [15b722b]
+    + Workbook authors can keep the surrounding conversation and mark the target phrase with the optional `youtube.focus` field in schema 1.2.0. Existing workbooks still work. Update all devices before syncing or exporting workbooks with this field, since older apps drop it when saving. [939ae31]
++ Fixes:
+    + None.
+
+## Compatibility
+
+- Workbook schemas: 1.x.x (new workbooks: 1.2.0)
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0
+
+https://github.com/titsuki/chocopada/tree/1.3.0
+
 # New in 1.2.0:
 
 + Improvements:
