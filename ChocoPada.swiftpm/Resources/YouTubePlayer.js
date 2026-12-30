@@ -1,6 +1,21 @@
 let player, clip, slow = false, looping = false;
 let cueing = false, requested = false, started = false;
 let timeout;
+let reportTime = false, ticker;
+function stopClock() {
+  if (ticker !== undefined) clearInterval(ticker);
+  ticker = undefined;
+}
+function startClock() {
+  if (!reportTime || ticker !== undefined) return;
+  // Follow the actual player on slow playback, seeks and rebuffering.
+  const sample = () => {
+    const time = player.getCurrentTime();
+    if (Number.isFinite(time)) notify({...clip, time});
+  };
+  sample();
+  ticker = setInterval(sample, 50);
+}
 function waitForPlayer() {
   clearTimeout(timeout);
   timeout = setTimeout(() => fail("offline"), 15000);
@@ -8,6 +23,7 @@ function waitForPlayer() {
 waitForPlayer();
 
 function fail(reason) {
+  stopClock();
   clearTimeout(timeout);
   cueing = false;
   requested = false;
@@ -15,7 +31,9 @@ function fail(reason) {
   looping = false;
   notify(reason);
 }
-function prepare(videoId, startSeconds, endSeconds, playNow = false, atSlowSpeed = false) {
+function prepare(videoId, startSeconds, endSeconds, playNow = false, atSlowSpeed = false, showFocus = false) {
+  stopClock();
+  reportTime = showFocus;
   requested = false;
   started = false;
   looping = false;
@@ -24,15 +42,21 @@ function prepare(videoId, startSeconds, endSeconds, playNow = false, atSlowSpeed
   // A pending cue can override a load issued immediately afterwards.
   cueing = !playNow;
   if (playNow) replay(atSlowSpeed);
-  else player.cueVideoById(clip);
+  else {
+    if (reportTime) notify("reset");
+    player.cueVideoById(clip);
+  }
 }
 function replay(atSlowSpeed) {
+  stopClock();
+  if (reportTime) notify("reset");
   started = false;
   requested = true;
   slow = atSlowSpeed;
   if (!cueing) player.loadVideoById(clip);
 }
 function pause() {
+  stopClock();
   requested = false;
   started = false;
   looping = false;
@@ -49,6 +73,7 @@ function onYouTubeIframeAPIReady() {
         notify("ready");
       },
       onStateChange(event) {
+        if (event.data !== YT.PlayerState.PLAYING) stopClock();
         // A user may tap play before an asynchronous cue has completed.
         if (event.data === YT.PlayerState.CUED) {
           cueing = false;
@@ -58,6 +83,7 @@ function onYouTubeIframeAPIReady() {
           cueing = false;
           started = true;
           notify("playing");
+          startClock();
           // Some players retain the previous clip's rate, others reset it.
           if (slow) {
             const rates = player.getAvailablePlaybackRates();

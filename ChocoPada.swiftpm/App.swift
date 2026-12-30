@@ -124,7 +124,7 @@ struct CardButton: ButtonStyle {
             let w = min(space.size.width,1024)
             let innerWidth = w - (narrow ? 24 : 48)
             let video = study.question.youtube
-            let videoHeight: CGFloat = innerWidth < 520 ? 318 : (short ? 200 : 252)
+            let videoHeight: CGFloat = innerWidth < 520 ? (video?.focus == nil ? 318 : 360) : (short ? 200 : 252)
             let minimum = videoHeight + (study.keyboard && !study.round.shown ? 238 : 400)
             let h = video == nil ? space.size.height : max(space.size.height, minimum)
             let compact = video == nil ? h < (narrow ? 655 : 570) : h < videoHeight + (study.keyboard ? 510 : 650)
