@@ -477,6 +477,22 @@ do {
     invalid(valid, audio: audioLesson.audioURL, times: true)
     invalid(valid, japanese: true)
     invalid(valid, times: true)
+    let focusSchema = SemanticVersion(1, 2, 0)
+    var focused = valid
+    focused.focus = .init(start: 13.4, end: 13.9)
+    invalid(focused) // 1.1.0 has no timing guide
+    var target = first
+    target.youtube = focused
+    let updated = Workbook(schema: focusSchema, id: book.id, version: v2, title: book.title,
+                           lessons: [Lesson(id: lesson.id, title: lesson.title, items: [target])])
+    var trial = Progress.initial([])
+    try trial.install(updated, bundled: [])
+    let readBack = try Progress.decode(encoder.encode(trial), library: [])
+    assert(readBack.installed == [updated])
+    for (a, b) in [(12.24, 13.0), (14.0, 14.0), (14.1, 14.0), (15.0, 15.81)] {
+        focused.focus = .init(start: a, end: b)
+        invalid(focused, schema: focusSchema)
+    }
     assert(record.installed == [book])
     print("OK: YouTube workbook, grading, daily question, backup, export and invalid clips")
 }
