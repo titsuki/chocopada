@@ -226,13 +226,31 @@ import WebKit
     }
 }
 
+struct VideoHeaderSize {
+    let width: CGFloat
+    let stacked: Bool
+    let playerWidth: CGFloat
+    let playerHeight: CGFloat
+    let height: CGFloat
+
+    init(width: CGFloat, short: Bool, hasFocus: Bool, captionSpace: Bool) {
+        self.width = width
+        stacked = width < 520
+        let base: CGFloat = stacked || short ? 200 : 252
+        playerWidth = max(200, stacked ? width : min(width - 214, base * 16 / 9))
+        // Leave 52 pt above and below 16:9 video for YouTube's own UI.
+        // Resize the actual player so its controls stay visible and tappable.
+        playerHeight = captionSpace ? max(base, playerWidth * 9 / 16 + 104) : base
+        height = playerHeight + (stacked ? (hasFocus ? 160 : 118) : 0)
+    }
+}
+
 @MainActor struct VideoHeader: View {
     let study: Study
     @ObservedObject var playback: VideoPlayback
     let clip: YouTubeClip
     let prompt: String
-    let width: CGFloat
-    let height: CGFloat
+    let size: VideoHeaderSize
 
     private func clock(_ seconds: Double) -> String {
         let tenths = Int((seconds * 10).rounded())
@@ -240,13 +258,11 @@ import WebKit
     }
 
     var body: some View {
-        let stacked = width < 520
+        let stacked = size.stacked
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 14))
-        let playerHeight = stacked ? 200 : height
-        let playerWidth = stacked ? width : min(width - 214, playerHeight * 16 / 9)
         layout {
             YouTubePlayer(clip: clip, playback: playback)
-                .frame(width: max(200, playerWidth), height: playerHeight)
+                .frame(width: size.playerWidth, height: size.playerHeight)
             VStack(alignment: .leading, spacing: 6) {
                 Text(prompt)
                     .font(.headline).lineLimit(stacked && clip.focus == nil ? 1 : 2).minimumScaleFactor(0.7)
@@ -286,7 +302,7 @@ import WebKit
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: width, height: height)
+        .frame(width: size.width, height: size.height)
     }
 }
 

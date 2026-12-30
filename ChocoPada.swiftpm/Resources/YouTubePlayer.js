@@ -66,7 +66,8 @@ function onYouTubeIframeAPIReady() {
   waitForPlayer();
   player = new YT.Player("player", {
     width: "100%", height: "100%",
-    playerVars: {playsinline: 1, origin: new URL(document.baseURI).origin},
+    // Use ChocoPada's playback buttons to keep the video's captions visible.
+    playerVars: {playsinline: 1, controls: 0, origin: new URL(document.baseURI).origin},
     events: {
       onReady() {
         clearTimeout(timeout);

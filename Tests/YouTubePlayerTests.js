@@ -16,6 +16,7 @@ const context = vm.createContext({
         PlayerState: {PLAYING: 1, ENDED: 0, CUED: 5},
         Player: class {
             constructor(id, options) {
+                assert.equal(options.playerVars.controls, 0);
                 assert.equal(options.playerVars.playsinline, 1);
                 events = options.events;
             }

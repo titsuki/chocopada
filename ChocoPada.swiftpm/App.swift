@@ -100,6 +100,7 @@ struct CardButton: ButtonStyle {
 @MainActor struct Desk: View {
     @ObservedObject var study: Study
     @FocusState private var typing: Bool
+    @AppStorage("videoCaptionSpace") private var videoCaptionSpace = true
 
     var body: some View {
         ZStack {
@@ -124,7 +125,9 @@ struct CardButton: ButtonStyle {
             let w = min(space.size.width,1024)
             let innerWidth = w - (narrow ? 24 : 48)
             let video = study.question.youtube
-            let videoHeight: CGFloat = innerWidth < 520 ? (video?.focus == nil ? 318 : 360) : (short ? 200 : 252)
+            let videoSize = VideoHeaderSize(width: innerWidth, short: short, hasFocus: video?.focus != nil,
+                                            captionSpace: videoCaptionSpace)
+            let videoHeight = videoSize.height
             let minimum = videoHeight + (study.keyboard && !study.round.shown ? 238 : 400)
             let h = video == nil ? space.size.height : max(space.size.height, minimum)
             let compact = video == nil ? h < (narrow ? 655 : 570) : h < videoHeight + (study.keyboard ? 510 : 650)
@@ -140,6 +143,11 @@ struct CardButton: ButtonStyle {
                         Image(systemName:"chevron.down").font(.caption.bold())
                     }
                     Spacer()
+                    if video != nil {
+                        Toggle("字幕余白", isOn: $videoCaptionSpace)
+                            .toggleStyle(.button).controlSize(.small).font(.subheadline.bold())
+                            .accessibilityLabel("動画の上下に余白を付ける")
+                    }
                     if !narrow && study.round.items.count <= 12 {
                         ForEach(study.round.items.indices,id:\.self) { i in
                             Capsule().fill(marker(i)).frame(width:15,height:7)
@@ -149,8 +157,7 @@ struct CardButton: ButtonStyle {
                 }
                 .frame(height:30)
                 if let video {
-                    VideoHeader(study: study, playback: study.video, clip: video, prompt: prompt,
-                                width: innerWidth, height: videoHeight)
+                    VideoHeader(study: study, playback: study.video, clip: video, prompt: prompt, size: videoSize)
                 } else {
                     header(height: headerHeight, narrow: narrow || compact)
                 }
