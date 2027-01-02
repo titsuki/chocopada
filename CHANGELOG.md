@@ -1,3 +1,23 @@
+# New in 1.3.1:
+
++ Improvements:
+    + The updated on-device handwriting model supports 610 Hangul syllables, up from 520. The 90 additions include 꽃, 읽 and 맑. [fbc5f33]
++ Removals:
+    + None.
++ Additions:
+    + None.
++ Fixes:
+    + None.
+
+## Compatibility
+
+- Workbook schemas: 1.x.x (new workbooks: 1.2.0)
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0
+
+https://github.com/titsuki/chocopada/tree/1.3.1
+
 # New in 1.3.0:
 
 + Improvements:
