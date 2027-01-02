@@ -1,3 +1,23 @@
+# New in 1.4.0:
+
++ Improvements:
+    + Import the original themes.pack.json (1.0.0) to restore saved lesson progress, best scores and review items for テーマ別. Back up your data and update all devices before syncing. [0fc9423]
++ Removals:
+    + テーマ別 is now optional. The app ships with 日常 (12 lessons, 120 questions). Finish any tests or review sessions that include テーマ別 before upgrading, as those sessions will end. [0fc9423]
++ Additions:
+    + None.
++ Fixes:
+    + None.
+
+## Compatibility
+
+- Workbook schemas: 1.x.x (new workbooks: 1.2.0)
+- Progress format: 2.0.0
+- Legacy imports: workbook schema 1 (integer), progress versions 1 and 2 (integers)
+- Minimum iPadOS: 17.0
+
+https://github.com/titsuki/chocopada/tree/1.4.0
+
 # New in 1.3.1:
 
 + Improvements:
