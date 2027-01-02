@@ -95,6 +95,13 @@ struct Progress: Codable, Equatable {
     var hidden: Set<String>?
     var bundleVersions: [String:SemanticVersion]?
     private var bundleAnswers: LessonAnswers?
+    // Keep progress for the former built-in workbook outside the active catalog.
+    private struct ThemeProgress: Codable, Equatable {
+        let sessions: [String:Round]
+        let best: [String:Int]
+        let review: [String]
+    }
+    private var previousThemes: ThemeProgress?
     var current = ""
     var sessions: [String:Round] = [:]
     struct DailyQuestion: Codable, Equatable {
@@ -179,6 +186,22 @@ struct Progress: Codable, Equatable {
         next.removeAll { $0.id == pack.id }
         next.append(pack)
         installed = next
+        if pack.id == "themes", let saved = previousThemes {
+            if pack.version == Self.initialVersion {
+                let catalog = Catalog(bundled: bundled, progress: self)
+                for (key, round) in saved.sessions {
+                    guard round.items == catalog.references(key),
+                          let question = catalog.questions[round.ref] else { continue }
+                    let length = question.answer.syllables.count
+                    if round.letter < length || (round.shown && round.letter == length) {
+                        sessions[key] = round
+                    }
+                }
+                best.merge(saved.best) { active, _ in active }
+                review += saved.review
+            }
+            previousThemes = nil
+        }
         reconcile(bundled, previous: current.map { Self.answers(in: [$0]) } ?? [:])
     }
 
@@ -374,6 +397,14 @@ struct Progress: Codable, Equatable {
             try validateRound(daily.round)
             guard daily.round.items.count == 1, !daily.round.ended else { throw invalid }
         }
+        if let saved = p.previousThemes {
+            guard saved.sessions.keys.allSatisfy({ $0.hasPrefix("d/themes/") }),
+                  saved.best.keys.allSatisfy({ $0.hasPrefix("d/themes/") }),
+                  saved.review.allSatisfy({ $0.hasPrefix("d/themes/") }),
+                  Set(saved.review).count == saved.review.count,
+                  !installed.contains(where: { $0.id == "themes" }) else { throw invalid }
+            for r in saved.sessions.values { try validateRound(r) }
+        }
         let versions = Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0.version) })
         if legacy {
             p.bundleVersions = versions.merging(["daily": initialVersion, "themes": initialVersion]) { _, old in old }
@@ -382,8 +413,17 @@ struct Progress: Codable, Equatable {
         var needsRevision = false
         if savedVersions != versions {
             // A failed bundle read is not an instruction to delete its progress.
-            let missing = Set(savedVersions.keys).subtracting(versions.keys)
+            var missing = Set(savedVersions.keys).subtracting(versions.keys)
                 .subtracting(p.hidden ?? []).subtracting(installed.map(\.id))
+            if savedVersions["themes"] == initialVersion, missing.remove("themes") != nil {
+                let saved = ThemeProgress(
+                    sessions: p.sessions.filter { $0.key.hasPrefix("d/themes/") },
+                    best: p.best.filter { $0.key.hasPrefix("d/themes/") },
+                    review: p.review.filter { $0.hasPrefix("d/themes/") })
+                if !saved.sessions.isEmpty || !saved.best.isEmpty || !saved.review.isEmpty {
+                    p.previousThemes = saved
+                }
+            }
             guard missing.isEmpty else { throw MissingWorkbooks(ids: missing.sorted()) }
             let before = p
             p.reconcile(library, previous: p.previousAnswers(for: library))

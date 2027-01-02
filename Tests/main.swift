@@ -22,6 +22,7 @@ if CommandLine.arguments.contains("--resources-only") {
     print("OK: app resources in", Files.bundle.bundleURL.lastPathComponent)
     exit(0)
 }
+assert(library.map(\.id) == ["daily"])
 let catalog = Catalog(bundled: library, progress: Progress.initial(library))
 assert(Workbook.supportedSchemas.contains(Workbook.currentSchema))
 for schema in Workbook.supportedSchemas {
@@ -69,7 +70,7 @@ let invalidLesson = Lesson(id: "a", title: "A", audioURL: audioLesson.audioURL, 
 rejects { try Workbook(schema: v1, id: "x", version: v1, title: "test", lessons: [invalidLesson]).validate() }
 assert(catalog.nextLesson(after: "d/daily/1") == "d/daily/2")
 assert(catalog.nextLesson(after: "d/daily/12") == nil)
-assert((1...6).map { catalog.examPool($0).count } == [20,20,50,50,40,40])
+assert((1...6).map { catalog.examPool($0).count } == [20,20,20,20,20,20])
 print("OK: audio clips, scoring, exam pools")
 
 var practice = Round(items: catalog.references("d/daily/1"))
@@ -207,8 +208,8 @@ let legacy = Data("""
 let encoder = JSONEncoder()
 var p = try Progress.decode(legacy, library: library.reversed())
 assert(p.version == v2 && p.current == "d/user-v1-0/1" && p.sessions[p.current]?.draft == "한")
-assert(p.sessions["d/daily/1"]?.score == 1 && p.best["d/themes/1"] == 9)
-assert(p.review == ["d/daily/1/2","d/themes/1/3","d/user-v1-0/1/1"])
+assert(p.sessions["d/daily/1"]?.score == 1 && p.best["d/themes/1"] == nil)
+assert(p.review == ["d/daily/1/2","d/user-v1-0/1/1"])
 // Older backups used integer versions in the envelope, bundled revisions and user packs.
 var oldBackup = try JSONSerialization.jsonObject(with: encoder.encode(p)) as! [String: Any]
 oldBackup["version"] = 2
@@ -240,7 +241,7 @@ func checkOriginalBundles() throws {
     let migrated = try Progress.decode(legacy, library: newer)
     assert(migrated.sessions["d/daily/1"]?.score == 1 && migrated.best == p.best)
 
-    // A pre-update v2 backup has no saved answers. Exercise all 22 original lessons.
+    // A pre-update v2 backup has no saved answers. Exercise all remaining bundled lessons.
     var original = Progress.initial(library)
     for key in catalog.order { original.best[key] = 5 }
     let data = try encoder.encode(original)
@@ -258,21 +259,37 @@ func checkOriginalBundles() throws {
     changed.append(Workbook(schema: daily.schema, id: daily.id, version: v2, title: daily.title, lessons: lessons))
     let result = try Progress.decode(legacy, library: changed)
     assert(result.sessions["d/daily/1"] == nil && result.best["d/daily/1"] == nil)
-    assert(result.best["d/themes/1"] == 9 && result.total == 7)
+    assert(result.best["d/themes/1"] == nil && result.total == 7)
 }
 try checkOriginalBundles()
 print("OK: direct upgrade from original v1 and v2 backups, all bundled lessons")
 
 let before = p
-let reviewRefs = p.review.compactMap { QuestionRef($0) }
-p.sessions["r"] = Round(items: reviewRefs)
-p.current = "r"
-p.remove("themes", bundled: library)
-assert(p.sessions["r"] == nil && p.review == ["d/daily/1/2","d/user-v1-0/1/1"])
-assert(p.best["d/themes/1"] == nil && p.total == 7 && p.sessions[p.current] != nil)
-p.restore("themes", bundled: library)
-assert(Catalog(bundled: library, progress: p).lessons["d/themes/1"] != nil)
-print("OK: v1 migration, custom progress, mixed review cleanup, restore")
+do {
+    let items = (1...3).map { Question(id: String($0), answer: "한", prompt: "例") }
+    let themes = Workbook(schema: v1, id: "themes", version: v1, title: "外部",
+                          lessons: [Lesson(id: "1", title: "例", items: items)])
+    let previous = library + [themes]
+    let key = "d/themes/1"
+    var old = try Progress.decode(legacy, library: previous)
+    old.current = key
+    old.sessions[key] = Round(items: Catalog(bundled: previous, progress: old).references(key))
+    old.sessions[key]?.draft = "ㅎ"
+    old.sessions["r"] = Round(items: old.review.compactMap { QuestionRef($0) })
+    let migrated = try Progress.decode(old.backup(library: previous), library: library)
+    assert(migrated.sessions["r"] == nil && migrated.review == before.review)
+    assert(migrated.current != key && migrated.best[key] == nil && migrated.total == 7)
+    for record in [migrated, before] {
+        var restored = try Progress.decode(record.backup(library: library), library: library)
+        try restored.install(themes, bundled: library)
+        assert(restored.best[key] == 9 && restored.review.contains(key + "/3"))
+        assert(restored.sessions[key] == old.sessions[key] || record == before)
+        _ = try restored.backup(library: library)
+        restored.remove("themes", bundled: library)
+        assert(restored.best[key] == nil && restored.review == before.review)
+    }
+}
+print("OK: v1 and v2 optional workbook migration, reimport and removal")
 
 func sample(_ version: SemanticVersion, _ answer: String = "하나", _ id: String = "test") -> Workbook {
     let item = Question(id: id, answer: answer, prompt: "例")

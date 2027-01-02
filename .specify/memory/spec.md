@@ -13,12 +13,13 @@
 
 ## 教材と音声
 
-同梱の初期構成は2冊、22レッスン、220問。全問に録音の指定がなく、端末の読み上げで練習できる。E00019 (ChocoPada.swiftpm/Resources/daily.pack.json)、E00020 (ChocoPada.swiftpm/Resources/themes.pack.json)、E00023 (ChocoPada.swiftpm/Study.swift)
+同梱の初期構成は「日常」1冊、12レッスン、120問。全問に録音の指定がなく、端末の読み上げで練習できる。E00019 (ChocoPada.swiftpm/Resources/daily.pack.json)、E00023 (ChocoPada.swiftpm/Study.swift)
 
 | 問題集 | レッスン | 問題 | 根拠 |
 | --- | ---: | ---: | --- |
 | 日常 | 12 | 120 | E00019 (ChocoPada.swiftpm/Resources/daily.pack.json) |
-| テーマ別 | 10 | 100 | E00020 (ChocoPada.swiftpm/Resources/themes.pack.json) |
+
+「テーマ別」（10レッスン、100問）は外部教材として必要な場合のみ取り込む。
 
 - 通常と「ゆっくり」で1問分だけ聞き直せる。音声付き問題集では、レッスンごとに出題言語やテーマを指定できる。別表記が登録されていればキーボードでも受理し、答え合わせで別表記と注記を確認できる。E00002 (ChocoPada.swiftpm/App.swift)、E00026 (ChocoPada.swiftpm/Workbook.swift)
 - 録音はトラックごとにネットから取得し、直近の1本を再利用する。取得・再生に失敗した場合や録音のない教材では端末の音声を使う。自動読み上げと正解音は個別に切り替えられる。全音声のオフライン収録はない。E00017 (ChocoPada.swiftpm/Recording.swift)、E00023 (ChocoPada.swiftpm/Study.swift)、E00013 (ChocoPada.swiftpm/Panels.swift)
@@ -85,7 +86,6 @@ iPad実機での認識精度、実際の再生とファイル保存、別端末�
 - E00016: `ChocoPada.swiftpm/Recognition.swift`
 - E00017: `ChocoPada.swiftpm/Recording.swift`
 - E00019: `ChocoPada.swiftpm/Resources/daily.pack.json`
-- E00020: `ChocoPada.swiftpm/Resources/themes.pack.json`
 - E00022: `ChocoPada.swiftpm/SpeechSequence.swift`
 - E00023: `ChocoPada.swiftpm/Study.swift`
 - E00025: `ChocoPada.swiftpm/VoiceSettings.swift`
